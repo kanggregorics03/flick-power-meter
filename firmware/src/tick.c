@@ -17,6 +17,10 @@ void tick_init(void)
     OCR2  = 249;
     TCNT2 = 0;
     TIMSK |= (1 << OCIE2);
+
+    /* Timer1: 일반 모드, 분주 8 → 0.5µs 단위 자유 동작 카운터 */
+    TCCR1A = 0;
+    TCCR1B = (1 << CS11);
 }
 
 ISR(TIMER2_COMP_vect)

@@ -70,6 +70,9 @@ static uint8_t char_seg(char c)
     case 'u': return 0x1C;
     case 'n': return 0x54;
     case 'H': return 0x76;
+    case 'F': return 0x71;
+    case 'C': return 0x39;
+    case 'c': return 0x58;
     case '_': return 0x08;
     default:  return 0x00;
     }
