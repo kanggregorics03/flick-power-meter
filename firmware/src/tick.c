@@ -4,6 +4,7 @@
 #include "tick.h"
 #include "fnd.h"
 #include "sw.h"
+#include "buzzer.h"
 
 static volatile uint32_t ms;
 static volatile uint8_t  flag;
@@ -25,6 +26,7 @@ ISR(TIMER2_COMP_vect)
     flag = 1;
     fnd_isr();          /* 4자리 중 한 자리 갱신 → 자리당 250Hz */
     sw_isr();           /* 스위치 1ms 샘플링 */
+    buzzer_isr();       /* 효과음 진행 */
 }
 
 uint32_t millis(void)
