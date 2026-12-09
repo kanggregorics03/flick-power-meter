@@ -3,8 +3,8 @@
  * JKIT-128-1 / ATmega128 16MHz
  *
  * 부팅 모드
- *  - 기본: 센서 테스트 (3단계, STARTUP_SENSOR_TEST = 1 인 동안)
- *  - SW1을 누른 채 리셋: 측정 흐름 (2단계 데모)
+ *  - 기본: 측정 흐름 (대기 → 카운트다운 → 측정 → 결과)
+ *  - SW1을 누른 채 리셋: 센서 테스트 (축·방향·포화·읽기 시간 확인)
  */
 #include <avr/io.h>
 #include <avr/interrupt.h>
@@ -15,9 +15,9 @@
 #include "uart.h"
 #include "buzzer.h"
 #include "led.h"
+#include "twi.h"
+#include "lcd.h"
 #include "app.h"
-
-#define STARTUP_SENSOR_TEST 1
 
 int main(void)
 {
@@ -27,6 +27,7 @@ int main(void)
     led_init();
     buzzer_init();
     tick_init();
+    twi_init();
     sei();
 
     printf("\n==== Flick meter ====\n");
@@ -37,12 +38,18 @@ int main(void)
     while (millis() - t0 < 50);
     uint8_t sw1_held = sw_down(1);
     if (sw1_held) {
-        fnd_text("FLo ");
+        fnd_text("SEnS");
         while (sw_down(1));            /* 뗄 때까지 기다려서 */
     }
     while (sw_event() != SW_NONE);     /* 그동안 쌓인 이벤트는 버림 */
 
-    if (STARTUP_SENSOR_TEST && !sw1_held) sensor_test_run();
-    else flow_run();
+    lcd_init();
+    if (sw1_held) {
+        lcd_line(0, "Sensor test");
+        lcd_line(1, "see serial log");
+        sensor_test_run();
+    } else {
+        flow_run();
+    }
     for (;;);
 }
