@@ -1,14 +1,20 @@
 /*
- * 측정 흐름 상태 머신. 4단계에서 가짜 점수를 실제 측정으로 바꾼다.
+ * 측정 흐름 상태 머신 (4단계: 실제 자이로 측정)
  *
- * 아직 센서 값을 쓰지 않으므로 점수는 가짜(난수)다.
  *  대기     : FND = 최고 기록, LED 물결, LCD "Flick Meter / Best: n"
- *  SW1 짧게 : 카운트다운 3, 2, 1 (1초씩) → 측정 3초 (FND "----", LCD "FLICK NOW!")
+ *  SW1 짧게 : 카운트다운 3, 2, 1 (1초씩, 이때 판이 가만히 있는 상태로 영점)
+ *             → 측정 최대 3초 (FND "----", LED = 지금 각속도, LCD "FLICK NOW!")
+ *               맞은 뒤 0.3초 조용하면 바로 끝
+ *             점수 = min(999, 최대 각속도 × 999 / 만점 각속도)
  *  결과     : LED 게이지가 점수만큼 차오르며 FND 숫자도 같이 올라감
  *             → LCD에 점수·등급·판정 문구, 등급 효과음
  *             최고 기록을 넘으면 EEPROM에 저장, FND "bESt" 깜빡임
  *  SW2 짧게 : 어느 상태에서든 대기로 복귀
  *  SW2 길게 : 대기에서 최고 기록 0으로 (EEPROM도)
+ *  SW1 길게 : 대기에서 "점수 조정 모드" (만점 각속도 정하기)
+ *             판을 여러 번 쳐 보면 매번 최대 각속도를 보여 주고,
+ *             SW1 짧게 = 그중 가장 센 타격을 999점으로 저장
+ *             SW1 길게 = 기본값(1500°/s)으로 되돌림 / SW2 짧게 = 취소
  * 측정 3초 동안에는 LCD에 쓰지 않는다 (I2C를 센서에 양보).
  * 부저는 buzzer.h 의 BUZZER_ENABLE = 0 이라 소리가 나지 않는다.
  */
@@ -21,13 +27,15 @@
 #include "led.h"
 #include "lcd.h"
 #include "storage.h"
+#include "measure.h"
 #include "app.h"
 
 #define COUNTDOWN_STEP_MS  1000
 #define MEASURE_MS         3000
 #define RESULT_HOLD_MS     4000
+#define ZERO_NOISE_MAX     200        /* 영점 잡을 때 잡음 p-p 한계 (raw, 약 12°/s) */
 
-typedef enum { ST_IDLE, ST_COUNTDOWN, ST_MEASURE, ST_RESULT } state_t;
+typedef enum { ST_IDLE, ST_COUNTDOWN, ST_MEASURE, ST_RESULT, ST_ADJUST } state_t;
 
 static state_t  st;
 static uint32_t st_t0;        /* 상태 진입 시각 */
@@ -35,6 +43,12 @@ static uint8_t  cd_num;       /* 카운트다운 숫자 */
 static uint16_t score, best;
 static uint16_t shown;        /* 결과 화면에서 올라가는 숫자 */
 static uint8_t  new_record;
+static uint16_t full_dps;     /* 이 각속도면 999점 */
+static uint8_t  zero_ok;
+static meas_t   ms;
+/* 점수 조정 모드 */
+static uint16_t adj_max;
+static uint8_t  adj_hits;
 
 /* 등급 문구 (1602 LCD는 한글 글꼴이 없어 영어로) */
 static const char *const grade_msg[5] = {
@@ -45,13 +59,30 @@ static const char *const grade_msg[5] = {
     "Forehead BUMP!!",   /* 5 이마에 혹 남 */
 };
 
-static uint16_t fake_score(void)
+static const char axis_ch[3] = { 'X', 'Y', 'Z' };
+
+/* 판이 가만히 있을 때 영점. 잡음이 크면 0 (다음 기회에 다시) */
+static uint8_t try_zero(void)
 {
-    static uint16_t lfsr = 0xACE1;
-    lfsr ^= (uint16_t)millis();
-    for (uint8_t i = 0; i < 7; i++)
-        lfsr = (lfsr >> 1) ^ (-(lfsr & 1) & 0xB400);
-    return lfsr % 1000;
+    uint16_t pp;
+    if (!meas_zero(&pp)) { printf("  zero: read error\n"); return 0; }
+    if (pp > ZERO_NOISE_MAX) { printf("  zero: board moving (p-p %u raw), retry\n", pp); return 0; }
+    return 1;
+}
+
+static void led_bar(uint16_t dps)
+{
+    uint16_t step = full_dps / 8;
+    uint8_t n = dps / (step ? step : 1);
+    led_set(n >= 8 ? 0xFF : (uint8_t)((1u << n) - 1));
+}
+
+static void lcd_adjust(const char *top)
+{
+    char l[17];
+    lcd_line(0, top);
+    snprintf(l, sizeof l, "max %4u 999@%4u", adj_max, full_dps);
+    lcd_line(1, l);
 }
 
 static uint8_t grade_of(uint16_t s)
@@ -89,18 +120,36 @@ static void enter(state_t s, uint32_t now)
         lcd_line(0, "Get ready...");
         lcd_line(1, "       3");
         printf("[%lu] COUNTDOWN\n", now);
+        zero_ok = try_zero();       /* 카운트다운 중에 영점 (실패하면 다음 숫자에서 다시) */
+        st_t0 = millis();
         break;
     case ST_MEASURE:
+        if (!zero_ok) printf("  !! zero not confirmed, using last offset\n");
         fnd_text("----");
-        led_set(0xFF);
+        led_set(0);
         lcd_line(0, "   FLICK NOW!");    /* 측정 시작 전에 미리 쓰고 */
         lcd_line(1, "");
-        st_t0 = millis();               /* 측정 3초는 LCD 쓰기가 끝난 뒤부터 */
         sfx_go();
         printf("[%lu] MEASURE\n", now);
+        st_t0 = millis();               /* 측정 3초는 LCD 쓰기가 끝난 뒤부터 */
+        meas_start(&ms);
+        break;
+    case ST_ADJUST:
+        fnd_text("CAL ");
+        led_set(0);
+        lcd_line(0, "Score adjust");
+        lcd_line(1, "keep still...");
+        printf("[%lu] ADJUST  current 999 @ %u dps\n", now, full_dps);
+        while (!try_zero());
+        adj_max = 0;
+        adj_hits = 0;
+        fnd_num(full_dps);
+        lcd_adjust("Hit hard! SW1=ok");
+        meas_start(&ms);
+        st_t0 = millis();
         break;
     case ST_RESULT:
-        score = fake_score();
+        score = meas_score(ms.peak_dps, full_dps);
         new_record = score > best;
         if (new_record) {
             best = score;
@@ -112,8 +161,11 @@ static void enter(state_t s, uint32_t now)
         lcd_line(0, "Scoring...");
         snprintf(l, sizeof l, "Best: %u", best);
         lcd_line(1, l);
-        printf("[%lu] RESULT score=%u grade=%u%s\n", now, score, grade_of(score),
-               new_record ? "  NEW RECORD (saved)" : "");
+        printf("[%lu] RESULT peak=%u dps axis=%c%c%s  999@%u  score=%u grade=%u%s%s\n",
+               now, ms.peak_dps, axis_ch[ms.axis], ms.sign > 0 ? '+' : '-',
+               ms.saturated ? " SATURATED" : "", full_dps, score, grade_of(score),
+               new_record ? "  NEW RECORD (saved)" : "",
+               ms.errors ? "  (read errors)" : "");
         break;
     }
 }
@@ -130,7 +182,18 @@ static void lcd_result(void)
 
 void flow_run(void)
 {
-    printf("== flow mode (fake score) ==\n");
+    printf("== flow mode ==\n");
+
+    while (!meas_init()) {
+        printf("MPU init FAILED (no ACK at 0x68). retry...\n");
+        fnd_text("Err ");
+        lcd_line(0, "MPU error");
+        lcd_line(1, "check wiring");
+        uint32_t t = millis();
+        while (millis() - t < 1000);
+    }
+    full_dps = storage_load_full_dps(FULL_DPS_DEFAULT, FULL_DPS_MIN, FULL_DPS_MAX);
+    printf("MPU ok. score 999 @ %u dps\n", full_dps);
 
     best = storage_load_best();
     printf("best from EEPROM: %u\n", best);
@@ -153,6 +216,7 @@ void flow_run(void)
         switch (st) {
         case ST_IDLE:
             if (ev == SW1_SHORT) enter(ST_COUNTDOWN, now);
+            else if (ev == SW1_LONG) enter(ST_ADJUST, now);
             else if (ev == SW2_LONG) {
                 best = 0;
                 storage_save_best(0);
@@ -173,17 +237,63 @@ void flow_run(void)
                     fnd_num(cd_num);
                     lcd_line(1, l);
                     sfx_count();
+                    if (!zero_ok) { zero_ok = try_zero(); st_t0 = millis(); }
                 }
             }
             break;
 
-        case ST_MEASURE:
-            /* 4단계: 여기서 1ms마다 자이로를 읽어 피크를 기록한다 (LCD 쓰기 금지) */
-            if (now - st_t0 >= MEASURE_MS) {
+        case ST_MEASURE: {
+            /* 2ms마다 3축을 읽어 최대 각속도 기록 (LCD 쓰기 금지) */
+            uint16_t cur;
+            if (meas_poll(&ms, now, &cur)) led_bar(cur);
+            if (now - st_t0 >= MEASURE_MS || meas_done_early(&ms, now)) {
                 enter(ST_RESULT, now);
                 result_phase = 0;
             }
             break;
+        }
+
+        case ST_ADJUST: {
+            uint16_t cur;
+            if (meas_poll(&ms, now, &cur)) led_bar(cur);
+            if (meas_done_early(&ms, now)) {     /* 한 번 맞고 멈춤 */
+                char l[17];
+                adj_hits++;
+                if (ms.peak_dps > adj_max) adj_max = ms.peak_dps;
+                fnd_num(ms.peak_dps);
+                printf("[%lu] ADJUST hit #%u  peak=%u dps axis=%c%c%s  (would score %u)  max=%u\n",
+                       now, adj_hits, ms.peak_dps, axis_ch[ms.axis], ms.sign > 0 ? '+' : '-',
+                       ms.saturated ? " SATURATED" : "",
+                       meas_score(ms.peak_dps, full_dps), adj_max);
+                snprintf(l, sizeof l, "#%u %4u dps%s", adj_hits, ms.peak_dps,
+                         ms.saturated ? " SAT" : "");
+                lcd_adjust(l);
+                meas_start(&ms);
+            }
+            if (ev == SW1_SHORT) {
+                if (adj_max < FULL_DPS_MIN) {
+                    printf("[%lu] ADJUST: no strong hit yet (max %u < %u)\n", now, adj_max, FULL_DPS_MIN);
+                    lcd_adjust("Too weak, again");
+                } else {
+                    full_dps = adj_max > FULL_DPS_MAX ? FULL_DPS_MAX : adj_max;
+                    storage_save_full_dps(full_dps);
+                    printf("[%lu] ADJUST saved: 999 @ %u dps\n", now, full_dps);
+                    lcd_adjust("Saved!");
+                    uint32_t t = millis();
+                    while (millis() - t < 1500);
+                    enter(ST_IDLE, millis());
+                }
+            } else if (ev == SW1_LONG) {
+                full_dps = FULL_DPS_DEFAULT;
+                storage_save_full_dps(full_dps);
+                printf("[%lu] ADJUST reset to default: 999 @ %u dps\n", now, full_dps);
+                adj_max = 0;
+                adj_hits = 0;
+                fnd_num(full_dps);
+                lcd_adjust("Default set");
+            }
+            break;
+        }
 
         case ST_RESULT:
             if (result_phase == 0) {

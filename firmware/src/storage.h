@@ -8,4 +8,8 @@
 uint16_t storage_load_best(void);
 void     storage_save_best(uint16_t best);
 
+/* 점수 만점 각속도. 저장된 값이 없거나 lo~hi 밖이면 dflt */
+uint16_t storage_load_full_dps(uint16_t dflt, uint16_t lo, uint16_t hi);
+void     storage_save_full_dps(uint16_t v);
+
 #endif
