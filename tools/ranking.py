@@ -15,13 +15,11 @@ PC  : python tools/ranking.py              (COM5, 38400bps)
   2인 대전     : 키트 대기 화면에서 SW2 (P1·P2 이름 칸 사용)
 
 이름은 '졸린 수달'처럼 랜덤으로 붙고, Space(다음 사람)로 바꾸거나 이름을 눌러 직접 쓴다.
-그 밖에: 칭호(업적), 개인 최고 갱신 알림, 등급별 랜덤 멘트, PC 효과음(키트 부저는 꺼져 있음).
-단축키: Space 다음 사람 · 1~4 게임 · M 효과음 · Ctrl+R 기록 초기화
+단축키: Space 다음 사람 · 1~4 게임 · M 효과음(키트 부저는 꺼져 있음) · Ctrl+R 기록 초기화
 
 저장 (data/, git에는 안 올림)
   ranking.csv           타격 하나하나
   ranking_games.csv     게임 한 판의 결과 (목표·똑같이·점점 세게)
-  ranking_badges.csv    받은 칭호
   ranking_settings.json 화면 설정
 
 tkinter는 Windows용 Python에 기본으로 들어 있다. pyserial이 없으면 PlatformIO에
@@ -42,31 +40,10 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 
 REC_FIELDS = ["time", "name", "mode", "player", "round", "score", "grade", "angle", "peak_dps", "game", "target"]
 GAME_FIELDS = ["time", "name", "game", "n", "value", "detail"]
-BADGE_FIELDS = ["time", "name", "badge"]
 
 GRADE_MSG = {1: "모기 물림", 2: "살짝 톡", 3: "제대로 딱!", 4: "아야! 아프다", 5: "이마에 혹 남"}
-COMMENTS = {
-    1: ["모기도 이것보단 세게 물어요", "혹시 손가락 쉬는 중?", "바람이 스쳐 간 줄", "간지럽다…"],
-    2: ["톡! 귀여운 딱밤", "몸풀기 끝났죠?", "아직 반도 안 왔어요", "예의 바른 딱밤"],
-    3: ["오, 제법인데?", "이건 좀 아프겠다", "딱 소리 났다!", "평균 이상의 손가락"],
-    4: ["아야! 진짜 아프다", "손가락 근육 무엇?", "이마가 빨개졌어요", "벌칙으로 쓰면 안 될 세기"],
-    5: ["이마에 혹 났습니다", "전설의 딱밤", "판이 날아갈 뻔", "손가락 국가대표"],
-}
 MODES = [("free", "자유 도전"), ("target", "목표 맞추기"), ("same", "똑같이 N번"), ("ladder", "점점 세게")]
 MODE_NAME = dict(MODES)
-
-BADGES = {
-    "first":    ("첫 딱밤", "처음으로 기록을 남김"),
-    "perfect":  ("만점왕", "999점"),
-    "mosquito": ("모기 장인", "1~30점, 일부러 약하게 치기도 기술"),
-    "bullseye": ("명사수", "목표 점수를 정확히 맞춤"),
-    "close":    ("근접 사격", "목표와 5점 이내"),
-    "robot":    ("기계 손가락", "똑같이 N번에서 차이 20점 이내"),
-    "stairs":   ("계단 오르기", "점점 세게 5단 이상"),
-    "regular":  ("단골손님", "10번 이상 도전"),
-    "comeback": ("역전승", "2인 대전에서 마지막 회차에 뒤집음"),
-    "pb5":      ("성장 중", "개인 최고 기록을 5번 갱신"),
-}
 
 ADJ = ["졸린", "배고픈", "수상한", "용감한", "소심한", "화난", "신난", "느긋한", "엉뚱한", "까칠한",
        "말랑한", "시끄러운", "부지런한", "억울한", "당당한", "수줍은", "심심한", "똑똑한", "멍때리는", "날쌘",
@@ -130,7 +107,6 @@ class Model:
         p = lambda s: os.path.join(root, prefix + s)
         self.recs = Store(p(".csv"), REC_FIELDS)
         self.games = Store(p("_games.csv"), GAME_FIELDS)
-        self.badges = Store(p("_badges.csv"), BADGE_FIELDS)
         self.settings_path = p("_settings.json")
         self.settings = dict(DEFAULT_SETTINGS)
         if os.path.exists(self.settings_path):
@@ -164,7 +140,7 @@ class Model:
 
     def reset_all(self):
         stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-        for s in (self.recs, self.games, self.badges):
+        for s in (self.recs, self.games):
             s.backup_and_clear(stamp)
         self.reset_run()
 
@@ -219,31 +195,8 @@ class Model:
         out = sorted(best.items(), key=lambda kv: ((kv[1][0] if lower_better else -kv[1][0]), kv[1][2]))[:n]
         return [(k, v[0], v[1]) for k, v in out]
 
-    def badges_of(self):
-        out = {}
-        for r in self.badges.rows:
-            out.setdefault(r["name"], []).append(BADGES.get(r["badge"], (r["badge"],))[0])
-        return sorted(out.items(), key=lambda kv: -len(kv[1]))
-
     def recent(self, n=15):
         return list(reversed(self.recs.rows[-n:]))
-
-    def today_king(self):
-        t = today_str()
-        rows = [r for r in self.recs.rows if r["time"].startswith(t)]
-        if not rows:
-            return None
-        r = max(rows, key=lambda r: int(r["score"]))
-        return r["name"], int(r["score"])
-
-    # ---- 칭호
-    def _has(self, name, b):
-        return any(r["name"] == name and r["badge"] == b for r in self.badges.rows)
-
-    def _give(self, name, b, ev):
-        if name and not self._has(name, b):
-            self.badges.add({"time": now_str(), "name": name, "badge": b})
-            ev.append(("badge", "%s — %s 칭호 획득!" % (name, BADGES[b][0])))
 
     # ---- 키트가 보낸 한 줄 처리 → 화면에 알릴 사건 목록
     def handle(self, line):
@@ -261,11 +214,11 @@ class Model:
                     who = self.turn_name() + " " if self.battle and not self.battle["done"] else ""
                     self.state = "%s준비… %s" % (who, p[2] if len(p) > 2 else "")
                     ev.append(("sound", "count"))
-                    ev.append(("cd", p[2] if len(p) > 2 else ""))
+                    ev.append(("cd", "%s…" % (p[2] if len(p) > 2 else "")))
                 elif p[1] == "MEASURE":
                     self.state = "지금 때리세요!"
                     ev.append(("sound", "go"))
-                    ev.append(("cd", "딱!"))
+                    ev.append(("cd", "지금 치세요"))
             elif kind == "BEST":
                 self.kit_best = int(p[1])
             elif kind == "BATTLE":
@@ -300,8 +253,6 @@ class Model:
             if b["winner"]:
                 wn = b["names"][b["winner"] - 1]
                 self.state = "%s 승리! (%d : %d)" % (wn, b["tot"][0], b["tot"][1])
-                if b["lead_before_last"] and b["lead_before_last"] != b["winner"]:
-                    self._give(wn, "comeback", ev)
                 self.games.add({"time": now_str(), "name": wn, "game": "battle_win", "n": 1,
                                 "value": abs(b["tot"][0] - b["tot"][1]),
                                 "detail": "%s %d : %d %s" % (b["names"][0], b["tot"][0], b["tot"][1], b["names"][1])})
@@ -330,29 +281,11 @@ class Model:
                "round": rd, "score": score, "grade": grade, "angle": "%.1f" % (int(angle) / 10),
                "peak_dps": int(peak), "game": game, "target": target}
         self.recs.add(rec)
-        self.last = dict(rec, newbest=newbest == "1", pb=pb, comment=random.choice(COMMENTS.get(grade, [""])))
+        self.last = dict(rec, newbest=newbest == "1", pb=pb)
         self.state = "%s  %d점" % (name, score)
         ev.append(("sound", "grade%d" % grade))
         ev.append(("count", score))
 
-        if not prev:
-            self._give(name, "first", ev)
-        if pb and not battle:
-            ev.append(("toast", "%s 개인 최고 기록 갱신! %d → %d" % (name, max(prev), score)))
-            n_pb, m = 0, -1
-            for s in prev + [score]:
-                if s > m:
-                    if m >= 0:
-                        n_pb += 1
-                    m = s
-            if n_pb >= 5:
-                self._give(name, "pb5", ev)
-        if score >= 999:
-            self._give(name, "perfect", ev)
-        if 1 <= score <= 30:
-            self._give(name, "mosquito", ev)
-        if len(prev) + 1 >= 10:
-            self._give(name, "regular", ev)
         if not battle:
             self._game_step(name, score, ev)
 
@@ -364,11 +297,7 @@ class Model:
             self.games.add({"time": now_str(), "name": name, "game": "target", "n": 1, "value": d,
                             "detail": "%d / 목표 %d" % (score, t)})
             if d == 0:
-                self.game_msg = "정확히 %d점! 소름…" % t
-                self._give(name, "bullseye", ev)
-            elif d <= 5:
-                self.game_msg = "목표 %d, %d점 차이! 거의 다 왔어요" % (t, d)
-                self._give(name, "close", ev)
+                self.game_msg = "목표 %d점 정확히 맞춤" % t
             else:
                 self.game_msg = "목표 %d까지 %d점 %s" % (t, d, "모자라요" if score < t else "넘쳤어요")
             if self.settings.get("auto_random"):
@@ -386,10 +315,7 @@ class Model:
             spread = max(self.run) - min(self.run)
             self.games.add({"time": now_str(), "name": name, "game": "same", "n": n, "value": spread,
                             "detail": ", ".join(map(str, self.run))})
-            self.game_msg = "%s → 차이 %d점%s" % (", ".join(map(str, self.run)), spread,
-                                                "  (기계인가요?)" if spread <= 20 else "")
-            if spread <= 20:
-                self._give(name, "robot", ev)
+            self.game_msg = "%s → 차이 %d점" % (", ".join(map(str, self.run)), spread)
             ev.append(("sound", "fanfare"))
             self.run = []
         elif m == "ladder":
@@ -397,16 +323,14 @@ class Model:
                 steps = len(self.run)
                 self.games.add({"time": now_str(), "name": name, "game": "ladder", "n": 1, "value": steps,
                                 "detail": " < ".join(map(str, self.run)) + "  (✗ %d)" % score})
-                self.game_msg = "%d점은 %d점보다 낮아요! %d단에서 끝" % (score, self.run[-1], steps)
-                if steps >= 5:
-                    self._give(name, "stairs", ev)
+                self.game_msg = "%d점은 %d점보다 낮아서 %d단에서 끝" % (score, self.run[-1], steps)
                 ev.append(("sound", "fail"))
                 self.run = []
             else:
                 self.run.append(score)
-                self.game_msg = "%d단! %s  — 다음은 %d점보다 높게" % (len(self.run), " < ".join(map(str, self.run)), score)
+                self.game_msg = "%d단: %s  — 다음은 %d점보다 높게" % (len(self.run), " < ".join(map(str, self.run)), score)
         else:
-            self.game_msg = random.choice(COMMENTS.get(min(5, score // 200 + 1), [""]))
+            self.game_msg = ""
 
     def turn_name(self):
         if not self.battle:
@@ -481,7 +405,6 @@ SOUNDS = {
     "grade4": [(700, 90), (900, 90), (1100, 90), (1300, 200)],
     "grade5": [(800, 80), (1000, 80), (1200, 80), (1600, 120), (2000, 300)],
     "fanfare": [(784, 120), (988, 120), (1175, 120), (1568, 350)],
-    "badge": [(1568, 90), (2093, 200)],
 }
 
 
@@ -636,10 +559,8 @@ def run_gui(model, q, stop):
         v = L(f, 14, True, anchor="e")
         v.pack(side="right")
         rows.append((f, rk, nm, v))
-    king_l = L(board, 11, fg=ACC, anchor="w")
-    king_l.pack(side="bottom", fill="x", pady=(0, z(18)), **pad)
     recent_f = tk.Frame(board, bg=CARD)
-    recent_f.pack(side="bottom", fill="x", pady=(0, z(8)), **pad)
+    recent_f.pack(side="bottom", fill="x", pady=(0, z(20)), **pad)
     L(board, 10, fg=SUB, anchor="w", text="방금 친 점수").pack(side="bottom", fill="x", **pad)
 
     toast_l = L(root, 15, True, fg=BG, bg=ACC, padx=z(24), pady=z(8))
@@ -734,7 +655,7 @@ def run_gui(model, q, stop):
                 b.pack(side="left", padx=z(3))
                 b.bind("<Button-1>", lambda e, n=n: (model.set_setting("same_n", n), build_opt(), redraw()))
         else:
-            L(opt, 13, fg=SUB, text="세게 칠수록 높은 점수" if m == "free" else "앞 점수보다 높게 계속, 몇 단까지 갈까?").pack(side="left")
+            L(opt, 13, fg=SUB, text=" ").pack(side="left")
 
     def draw_gauge(score, grade=None):
         gauge.update_idletasks()
@@ -771,11 +692,9 @@ def run_gui(model, q, stop):
             root.after_cancel(anim["id"])
             anim["id"] = None
         if model.view == "battle":
-            vs_msg.configure(text="%s  %s" % (model.turn_name(), txt), fg=ACC if txt == "딱!" else FG)
+            vs_msg.configure(text="%s  %s" % (model.turn_name(), txt), fg=FG)
             return
-        big.configure(text=txt, fg=ACC if txt == "딱!" else FG)
-        grade_l.configure(text=" ")
-        draw_gauge(0)
+        msg_l.configure(text=txt, fg=ACC)
 
     toast_q = []
 
@@ -839,13 +758,13 @@ def run_gui(model, q, stop):
             draw_gauge(int(r["score"]), g)
         if r and model.view == "solo":
             g = int(r["grade"])
-            tags = ("   개인 최고!" if r.get("pb") else "") + ("   키트 신기록!" if r.get("newbest") else "")
+            tags = "   (개인 최고)" if r.get("pb") else ""
             grade_l.configure(text="%s%s" % (GRADE_MSG.get(g, ""), tags), fg=GC.get(g, FG))
         elif not r:
             draw_gauge(0)
         msg = model.game_msg or model.mode_intro()
         if r and m == "free" and model.view == "solo":
-            msg = "%s   (각도 %s°)" % (r["comment"], r["angle"])
+            msg = "각도 %s°" % r["angle"]
         msg_l.configure(text=msg, fg=FG if r else SUB)
         if hasattr(opt, "target_l") and m == "target":
             try:
@@ -895,8 +814,6 @@ def run_gui(model, q, stop):
         for x in model.recent(8):
             g = int(x["grade"] or 1)
             L(recent_f, 11, True, text=x["score"], fg=BG, bg=GC.get(g, SUB), padx=z(6), pady=z(1)).pack(side="left", padx=z(2))
-        king = model.today_king()
-        king_l.configure(text="오늘의 딱밤왕  %s  %d점" % king if king else "오늘 첫 딱밤을 기다리는 중")
 
     def poll():
         changed = False
@@ -917,19 +834,12 @@ def run_gui(model, q, stop):
                     elif e == "cd":
                         countdown(arg)
                     elif e == "idle":
-                        if big.cget("text") in ("1", "2", "3", "딱!"):     # 안 치고 끝남
-                            big.configure(text="0", fg=LINE)
-                            msg_l.configure(text="시간 초과! 다시 SW1")
+                        if msg_l.cget("text") == "지금 치세요":     # 안 치고 끝남
+                            msg_l.configure(text="시간 초과, 다시 SW1", fg=SUB)
                     elif e == "count" and model.view == "solo":
                         count_up(arg, model.last["grade"] if model.last else None)
                     elif e == "count":
                         vs_msg.configure(text="%s  %d점" % (model.last["name"], arg), fg=GC.get(model.last["grade"], ACC))
-                    elif e == "toast":
-                        toast(arg, ACC)
-                    elif e == "badge":
-                        toast(arg, "#5cd68b")
-                        if model.settings["sound"]:
-                            root.after(900, lambda: play("badge"))
         except queue.Empty:
             pass
         if changed:
@@ -973,29 +883,26 @@ def selftest():
             fails.append(what)
 
     m.names["solo"] = "김"
-    ev = feed(["@STATE,IDLE", R(455), R(98)])
-    check(any(e == "badge" and "첫 딱밤" in a for e, a in ev), "first badge")
+    feed(["@STATE,IDLE", R(455), R(98)])
     check(m.top_scores()[0][:2] == ("김", 455), "top score")
 
     m.set_setting("mode", "target")
     m.set_setting("target", 300)
-    ev = feed([R(300)])
-    check(any("명사수" in str(a) for _, a in ev), "bullseye")
+    feed([R(300)])
+    check("정확히" in m.game_msg, "bullseye")
     feed([R(296)])
     check(m.game_board("target")[0][:2] == ("김", 0), "target board")
 
     m.set_setting("mode", "same")
     m.set_setting("same_n", 3)
     m.names["solo"] = "이"
-    ev = feed([R(500), R(510), R(505)])
+    feed([R(500), R(510), R(505)])
     check(m.game_board("same", same_n=3)[0][:2] == ("이", 10), "same spread")
-    check(any("기계 손가락" in str(a) for _, a in ev), "robot badge")
 
     m.set_setting("mode", "ladder")
     m.names["solo"] = "박"
     feed([R(x) for x in (100, 200, 300, 400, 500, 450)])
     check(m.game_board("ladder", lower_better=False)[0][:2] == ("박", 5), "ladder steps")
-    check(any(b["name"] == "박" and b["badge"] == "stairs" for b in m.badges.rows), "stairs badge")
 
     m.names.update(p1="A", p2="B")
     feed(["@BATTLE,START", "@BATTLE,TURN,1,1,0,0", "@RESULT,B,1,1,300,2,300,500,0",
@@ -1006,13 +913,11 @@ def selftest():
           "@BATTLE,TURN,2,3,610,400", "@RESULT,B,2,3,900,4,900,999,0",
           "@BATTLE,END,610,1300,2", "garbage", "@RESULT,broken"])
     check(m.battle["winner"] == 2 and m.battle["tot"] == [610, 1300], "battle result")
-    check(any(b["name"] == "B" and b["badge"] == "comeback" for b in m.badges.rows), "comeback badge")
 
     m2 = Model(d)                         # 다시 읽기
     check(len(m2.recs.rows) == len(m.recs.rows) == 19, "reload records (%d)" % len(m2.recs.rows))
     check(m2.settings["mode"] == "ladder", "settings persist")
     print("top:", m.top_scores()[:3])
-    print("badges:", m.badges_of())
     print("PASS" if not fails else "FAIL: " + ", ".join(fails))
     sys.exit(0 if not fails else 1)
 
