@@ -12,6 +12,7 @@
  */
 #include <avr/io.h>
 #include <stdio.h>
+#include "uart.h"
 #include <stdlib.h>
 #include "app.h"
 #include "tick.h"

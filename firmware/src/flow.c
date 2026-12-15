@@ -15,11 +15,22 @@
  *             판을 여러 번 쳐 보면 매번 젖혀진 각도를 보여 주고,
  *             SW1 짧게 = 그중 가장 센 타격을 999점으로 저장
  *             SW1 길게 = 기본값(100°)으로 되돌림 / SW2 짧게 = 취소
+ *  SW2 짧게 : 대기에서 "2인 대전 모드"
+ *             P1, P2가 번갈아 3번씩 (P1 1회 → P2 1회 → ... 총 6번), 합산 점수로 승패
+ *             차례 화면: FND "P1-2" (= P1의 2번째), SW1 짧게로 그 사람 측정 시작
+ *             끝 화면: 이긴 사람과 합계, SW1 짧게 = 다시 대전, SW2 짧게 = 대기로
+ *
+ * PC 랭킹용으로 '@'로 시작하는 한 줄 기록을 함께 보낸다 (tools/ranking.py 가 읽음)
+ *   @STATE,<IDLE|COUNTDOWN|MEASURE>[,<숫자>]     @BEST,<최고 기록>
+ *   @RESULT,<S|B>,<선수 0=혼자 1|2>,<회차>,<점수>,<등급>,<각도 0.1°>,<최대 °/s>,<신기록 0|1>
+ *   @BATTLE,START   @BATTLE,TURN,<선수>,<회차>,<P1합>,<P2합>   @BATTLE,END,<P1합>,<P2합>,<승자 0=무승부>
+ *
  * 측정 3초 동안에는 LCD에 쓰지 않는다 (I2C를 센서에 양보).
  * 부저는 buzzer.h 의 BUZZER_ENABLE = 0 이라 소리가 나지 않는다.
  */
 #include <avr/io.h>
 #include <stdio.h>
+#include "uart.h"
 #include "tick.h"
 #include "fnd.h"
 #include "sw.h"
@@ -35,7 +46,10 @@
 #define RESULT_HOLD_MS     4000
 #define ZERO_NOISE_MAX     200        /* 영점 잡을 때 잡음 p-p 한계 (raw, 약 12°/s) */
 
-typedef enum { ST_IDLE, ST_COUNTDOWN, ST_MEASURE, ST_RESULT, ST_ADJUST } state_t;
+typedef enum { ST_IDLE, ST_COUNTDOWN, ST_MEASURE, ST_RESULT, ST_ADJUST,
+               ST_BATTLE_WAIT, ST_BATTLE_END } state_t;
+
+#define BATTLE_ROUNDS      3
 
 static state_t  st;
 static uint32_t st_t0;        /* 상태 진입 시각 */
@@ -49,6 +63,14 @@ static meas_t   ms;
 /* 점수 조정 모드 */
 static uint16_t adj_max;
 static uint8_t  adj_hits;
+/* 2인 대전 */
+static uint8_t  battle;       /* 1 = 대전 중 */
+static uint8_t  turn;         /* 0 ~ 5: 짝수 P1, 홀수 P2 */
+static uint16_t tot[2];
+static uint8_t  winner;       /* 0 무승부, 1, 2 */
+
+#define CUR_PLAYER  (turn & 1)            /* 0 = P1, 1 = P2 */
+#define CUR_ROUND   (turn / 2 + 1)
 
 /* 등급 문구 (1602 LCD는 한글 글꼴이 없어 영어로) */
 static const char *const grade_msg[5] = {
@@ -90,6 +112,13 @@ static uint8_t grade_of(uint16_t s)
     return g > 5 ? 5 : g;
 }
 
+static void lcd_totals(void)
+{
+    char l[17];
+    snprintf(l, sizeof l, "P1 %4u  P2 %4u", tot[0], tot[1]);
+    lcd_line(1, l);
+}
+
 static void lcd_idle(void)
 {
     char l[17];
@@ -106,19 +135,53 @@ static void enter(state_t s, uint32_t now)
     switch (s) {
     case ST_IDLE:
         buzzer_stop();
+        battle = 0;
         fnd_num(best);
         led_wave();
         lcd_idle();
         printf("[%lu] IDLE  best=%u\n", now, best);
+        printf("@STATE,IDLE\n@BEST,%u\n", best);
+        break;
+    case ST_BATTLE_WAIT: {
+        char f[5] = { 'P', (char)('1' + CUR_PLAYER), '-', (char)('0' + CUR_ROUND), 0 };
+        fnd_text(f);
+        led_set(CUR_PLAYER ? 0xF0 : 0x0F);       /* P1 왼쪽, P2 오른쪽 */
+        snprintf(l, sizeof l, "P%u turn  (%u/%u)", CUR_PLAYER + 1, CUR_ROUND, BATTLE_ROUNDS);
+        lcd_line(0, l);
+        lcd_totals();
+        printf("[%lu] BATTLE turn P%u round %u  (P1 %u : P2 %u)\n",
+               now, CUR_PLAYER + 1, CUR_ROUND, tot[0], tot[1]);
+        printf("@BATTLE,TURN,%u,%u,%u,%u\n", CUR_PLAYER + 1, CUR_ROUND, tot[0], tot[1]);
+        break;
+    }
+    case ST_BATTLE_END:
+        winner = tot[0] > tot[1] ? 1 : tot[1] > tot[0] ? 2 : 0;
+        led_wave();
+        if (winner) {
+            uint16_t d = tot[winner - 1] - tot[2 - winner];
+            snprintf(l, sizeof l, "P%u WINS! by %u", winner, d);
+            sfx_record();
+        } else {
+            snprintf(l, sizeof l, "     DRAW!");
+            sfx_grade(3);
+        }
+        lcd_line(0, l);
+        lcd_totals();
+        printf("[%lu] BATTLE END  P1 %u : P2 %u  -> %s\n", now, tot[0], tot[1],
+               winner == 1 ? "P1 wins" : winner == 2 ? "P2 wins" : "draw");
+        printf("@BATTLE,END,%u,%u,%u\n", tot[0], tot[1], winner);
         break;
     case ST_COUNTDOWN:
         cd_num = 3;
         fnd_num(cd_num);
         led_set(0);
         sfx_count();
-        lcd_line(0, "Get ready...");
+        if (battle) snprintf(l, sizeof l, "P%u get ready", CUR_PLAYER + 1);
+        else        snprintf(l, sizeof l, "Get ready...");
+        lcd_line(0, l);
         lcd_line(1, "       3");
         printf("[%lu] COUNTDOWN\n", now);
+        printf("@STATE,COUNTDOWN,3\n");
         zero_ok = try_zero();       /* 카운트다운 중에 영점 (실패하면 다음 숫자에서 다시) */
         st_t0 = millis();
         break;
@@ -130,6 +193,7 @@ static void enter(state_t s, uint32_t now)
         lcd_line(1, "");
         sfx_go();
         printf("[%lu] MEASURE\n", now);
+        printf("@STATE,MEASURE\n");
         st_t0 = millis();               /* 측정 3초는 LCD 쓰기가 끝난 뒤부터 */
         meas_start(&ms);
         break;
@@ -154,6 +218,7 @@ static void enter(state_t s, uint32_t now)
             best = score;
             storage_save_best(best);
         }
+        if (battle) tot[CUR_PLAYER] += score;
         shown = 0;
         fnd_num(0);
         led_gauge(led_level_from_score(score));
@@ -169,6 +234,10 @@ static void enter(state_t s, uint32_t now)
                    new_record ? "  NEW RECORD (saved)" : "",
                    ms.state != 2 ? "  (no top reached)" : "",
                    ms.errors || ms.overflow ? "  (read errors)" : "");
+            printf("@RESULT,%c,%u,%u,%u,%u,%u,%u,%u\n", battle ? 'B' : 'S',
+                   battle ? CUR_PLAYER + 1 : 0, battle ? CUR_ROUND : 0,
+                   score, grade_of(score), a, ms.peak_dps, new_record);
+            if (new_record) printf("@BEST,%u\n", best);
         }
         break;
     }
@@ -178,8 +247,9 @@ static void lcd_result(void)
 {
     char l[17];
     uint8_t g = grade_of(score);
-    if (new_record) snprintf(l, sizeof l, "NEW BEST! %u", score);
-    else            snprintf(l, sizeof l, "Score %3u  Lv %u", score, g);
+    if (new_record)  snprintf(l, sizeof l, "NEW BEST! %u", score);
+    else if (battle) snprintf(l, sizeof l, "P%u #%u  %3u Lv%u", CUR_PLAYER + 1, CUR_ROUND, score, g);
+    else             snprintf(l, sizeof l, "Score %3u  Lv %u", score, g);
     lcd_line(0, l);
     lcd_line(1, grade_msg[g - 1]);
 }
@@ -222,6 +292,13 @@ void flow_run(void)
         case ST_IDLE:
             if (ev == SW1_SHORT) enter(ST_COUNTDOWN, now);
             else if (ev == SW1_LONG) enter(ST_ADJUST, now);
+            else if (ev == SW2_SHORT) {
+                battle = 1;
+                turn = 0;
+                tot[0] = tot[1] = 0;
+                printf("@BATTLE,START\n");
+                enter(ST_BATTLE_WAIT, now);
+            }
             else if (ev == SW2_LONG) {
                 best = 0;
                 storage_save_best(0);
@@ -229,6 +306,7 @@ void flow_run(void)
                 lcd_line(0, "Best cleared");
                 lcd_line(1, "Best: 0");
                 printf("[%lu] best reset (saved)\n", now);
+                printf("@BEST,0\n");
             }
             break;
 
@@ -242,6 +320,7 @@ void flow_run(void)
                     fnd_num(cd_num);
                     lcd_line(1, l);
                     sfx_count();
+                    printf("@STATE,COUNTDOWN,%u\n", cd_num);
                     if (!zero_ok) { zero_ok = try_zero(); st_t0 = millis(); }
                 }
             }
@@ -289,7 +368,7 @@ void flow_run(void)
                     while (millis() - t < 1500);
                     enter(ST_IDLE, millis());
                 }
-            } else if (ev == SW1_LONG) {
+            } else if (ev == SW1_LONG) {   /* 점수 조정: 기본값으로 */
                 full_a10 = FULL_ANGLE10_DEFAULT;
                 storage_save_full(full_a10);
                 printf("[%lu] ADJUST reset to default: 999 @ %u.%u deg\n", now, full_a10 / 10, full_a10 % 10);
@@ -320,7 +399,28 @@ void flow_run(void)
                 if (new_record) {        /* "bESt" 와 점수 번갈아 */
                     if (((now - st_t0) / 400) & 1) fnd_text("bESt"); else fnd_num(score);
                 }
-                if (now - st_t0 >= RESULT_HOLD_MS) enter(ST_IDLE, now);
+                if (now - st_t0 >= RESULT_HOLD_MS) {
+                    if (!battle) enter(ST_IDLE, now);
+                    else if (++turn < 2 * BATTLE_ROUNDS) enter(ST_BATTLE_WAIT, now);
+                    else enter(ST_BATTLE_END, now);
+                }
+            }
+            break;
+
+        case ST_BATTLE_WAIT:
+            if (ev == SW1_SHORT) enter(ST_COUNTDOWN, now);
+            break;
+
+        case ST_BATTLE_END:
+            /* FND: 이긴 사람과 합계를 번갈아 */
+            if (((now - st_t0) / 700) & 1) fnd_num(winner ? tot[winner - 1] : tot[0]);
+            else fnd_text(winner == 1 ? "P1  " : winner == 2 ? "P2  " : "drA ");
+            if (ev == SW1_SHORT) {          /* 다시 대전 */
+                battle = 1;
+                turn = 0;
+                tot[0] = tot[1] = 0;
+                printf("@BATTLE,START\n");
+                enter(ST_BATTLE_WAIT, now);
             }
             break;
         }

@@ -12,3 +12,5 @@
 # 연속 원시 기록은 커서 제외 (타격별 CSV와 요약만 올림)
 data/sessions/
 __pycache__/
+# PC 랭킹 기록 (이름이 들어가므로 제외)
+data/ranking*.csv
