@@ -14,8 +14,9 @@ PC  : python tools/ranking.py              (COM5, 38400bps)
   점점 세게    : 앞 점수보다 높게 계속 치기. 몇 단까지 올라갔는지 겨룸
   2인 대전     : 키트 대기 화면에서 SW2 (P1·P2 이름 칸 사용)
 
-그 밖에: 칭호(업적), 개인 최고 갱신 알림, 등급별 랜덤 멘트, 최근 점수 그래프,
-PC 효과음(키트 부저는 꺼져 있음), '오늘만' 랭킹 보기. 설정은 다시 켜도 유지.
+이름은 '졸린 수달'처럼 랜덤으로 붙고, Space(다음 사람)로 바꾸거나 이름을 눌러 직접 쓴다.
+그 밖에: 칭호(업적), 개인 최고 갱신 알림, 등급별 랜덤 멘트, PC 효과음(키트 부저는 꺼져 있음).
+단축키: Space 다음 사람 · 1~4 게임 · M 효과음 · Ctrl+R 기록 초기화
 
 저장 (data/, git에는 안 올림)
   ranking.csv           타격 하나하나
@@ -66,6 +67,23 @@ BADGES = {
     "comeback": ("역전승", "2인 대전에서 마지막 회차에 뒤집음"),
     "pb5":      ("성장 중", "개인 최고 기록을 5번 갱신"),
 }
+
+ADJ = ["졸린", "배고픈", "수상한", "용감한", "소심한", "화난", "신난", "느긋한", "엉뚱한", "까칠한",
+       "말랑한", "시끄러운", "부지런한", "억울한", "당당한", "수줍은", "심심한", "똑똑한", "멍때리는", "날쌘",
+       "깐깐한", "철없는", "잠꾸러기", "눈치없는", "의욕넘치는"]
+ANIMAL = ["수달", "판다", "햄스터", "너구리", "펭귄", "고슴도치", "다람쥐", "오리", "거북이", "알파카",
+          "미어캣", "카피바라", "코알라", "고양이", "강아지", "문어", "두더지", "부엉이", "물개", "라마"]
+
+
+def random_name(taken=()):
+    """'졸린 수달' 같은 이름. taken 에 있는 이름은 피함"""
+    n = ""
+    for _ in range(60):
+        n = "%s %s" % (random.choice(ADJ), random.choice(ANIMAL))
+        if n not in taken:
+            break
+    return n
+
 
 DEFAULT_SETTINGS = {"mode": "free", "target": 100, "auto_random": False, "same_n": 3,
                     "sound": True, "today_only": False}
@@ -129,6 +147,7 @@ class Model:
         self.run = []                 # 진행 중인 게임(똑같이·점점 세게)의 점수들
         self.run_name = None
         self.game_msg = ""
+        self.view = "solo"            # 화면: solo / battle
 
     def save_settings(self):
         os.makedirs(os.path.dirname(self.settings_path), exist_ok=True)
@@ -237,13 +256,16 @@ class Model:
             if kind == "STATE":
                 if p[1] == "IDLE":
                     self.state = "대기 중 — 키트에서 SW1(혼자) / SW2(2인 대전)"
+                    ev.append(("idle", None))
                 elif p[1] == "COUNTDOWN":
                     who = self.turn_name() + " " if self.battle and not self.battle["done"] else ""
                     self.state = "%s준비… %s" % (who, p[2] if len(p) > 2 else "")
                     ev.append(("sound", "count"))
+                    ev.append(("cd", p[2] if len(p) > 2 else ""))
                 elif p[1] == "MEASURE":
                     self.state = "지금 때리세요!"
                     ev.append(("sound", "go"))
+                    ev.append(("cd", "딱!"))
             elif kind == "BEST":
                 self.kit_best = int(p[1])
             elif kind == "BATTLE":
@@ -262,6 +284,7 @@ class Model:
                            "rounds": [[None] * 3, [None] * 3], "tot": [0, 0],
                            "turn": (1, 1), "winner": 0, "done": False, "lead_before_last": None}
             self.state = "2인 대전 시작!"
+            self.view = "battle"
         elif p[1] == "TURN" and self.battle:
             pl, rd = int(p[2]), int(p[3])
             self.battle["turn"] = (pl, rd)
@@ -289,7 +312,8 @@ class Model:
     def _result(self, p, ev):
         mode, pl, rd, score, grade, angle, peak, newbest = p[1:9]
         pl, rd, score, grade = int(pl), int(rd), int(score), int(grade)
-        battle = mode == "B" and self.battle and 1 <= pl <= 2
+        battle = bool(mode == "B" and self.battle and 1 <= pl <= 2)
+        self.view = "battle" if battle else "solo"
         if battle:
             name = self.battle["names"][pl - 1]
             if 1 <= rd <= 3:
@@ -313,7 +337,7 @@ class Model:
 
         if not prev:
             self._give(name, "first", ev)
-        if pb:
+        if pb and not battle:
             ev.append(("toast", "%s 개인 최고 기록 갱신! %d → %d" % (name, max(prev), score)))
             n_pb, m = 0, -1
             for s in prev + [score]:
@@ -476,13 +500,14 @@ def play(name):
 # ------------------------------------------------------------------ 화면
 def run_gui(model, q, stop):
     import tkinter as tk
-    from tkinter import ttk, messagebox
+    from tkinter import messagebox, simpledialog
 
-    BG, PANEL, FG, SUB, ACC, GOOD = "#1e1f24", "#2a2c33", "#f2f2f2", "#9aa0a6", "#ffb020", "#5cd68b"
+    BG, CARD, LINE, FG, SUB, ACC = "#14151a", "#1f2128", "#2e313a", "#f4f4f5", "#8b8f98", "#ffc93c"
+    GC = {1: "#6fa8ff", 2: "#5cd68b", 3: "#ffc93c", 4: "#ff8a3d", 5: "#ff4d6d"}   # 등급 색
+    MEDAL = {1: "#ffc93c", 2: "#c9ced6", 3: "#d08a4a"}
     F = "맑은 고딕"
     root = tk.Tk()
     root.title("딱밤 측정기")
-    # 화면 크기에 맞춰 글자 크기를 줄이거나 키움 (기준: 높이 1000)
     K = max(0.6, min(1.4, root.winfo_screenheight() / 1000))
     z = lambda n: max(8, int(round(n * K)))
     root.geometry("%dx%d" % (min(1280, root.winfo_screenwidth() - 40), min(800, root.winfo_screenheight() - 80)))
@@ -491,146 +516,266 @@ def run_gui(model, q, stop):
     except tk.TclError:
         pass
     root.configure(bg=BG)
-    st = ttk.Style()
-    st.theme_use("clam")
-    st.configure("Treeview", rowheight=int(28 * K), font=(F, z(12)), background=PANEL, fieldbackground=PANEL, foreground=FG)
-    st.configure("Treeview.Heading", font=(F, z(11), "bold"))
-    st.configure("TNotebook", background=BG)
-    st.configure("TNotebook.Tab", font=(F, z(11)), padding=(10, 5))
 
-    def lab(parent, size, bold=False, fg=FG, bg=BG, **kw):
-        return tk.Label(parent, bg=bg, fg=fg, font=(F, z(size), "bold" if bold else "normal"), **kw)
+    def L(parent, size, bold=False, fg=FG, **kw):
+        kw.setdefault("bg", parent["bg"])
+        return tk.Label(parent, fg=fg, font=(F, z(size), "bold" if bold else "normal"), **kw)
 
-    # ---- 위: 게임 설정 줄
-    bar = tk.Frame(root, bg=PANEL)
-    bar.pack(fill="x")
-    mode_v = tk.StringVar(value=model.settings["mode"])
-    lab(bar, 12, True, bg=PANEL, text="  게임").pack(side="left", padx=(6, 4), pady=8)
+    def Btn(parent, text, cmd, size=11, primary=False):
+        b = L(parent, size, True, fg=BG if primary else FG, bg=ACC if primary else LINE, text=text,
+              padx=z(14), pady=z(5), cursor="hand2")
+        b.bind("<Button-1>", lambda e: cmd())
+        return b
+
+    # 이름: 처음엔 랜덤으로
+    taken = lambda: {r["name"] for r in model.recs.rows}
+    for k in ("solo", "p1", "p2"):
+        model.names[k] = random_name(taken() | set(model.names.values()))
+
+    # ---------------- 머리줄: 제목 · 게임 고르기 · 연결 상태
+    head = tk.Frame(root, bg=BG)
+    head.pack(fill="x", padx=z(32), pady=(z(20), z(4)))
+    L(head, 20, True, text="딱밤 측정기").pack(side="left")
+    pills_f = tk.Frame(head, bg=BG)
+    pills_f.pack(side="left", padx=z(36))
+    pills = {}
     for key, text in MODES:
-        tk.Radiobutton(bar, text=text, value=key, variable=mode_v, bg=PANEL, fg=FG, selectcolor=BG,
-                       activebackground=PANEL, font=(F, z(12)), command=lambda: on_mode()).pack(side="left", padx=2)
-    sep = lambda: tk.Frame(bar, bg=SUB, width=1, height=24).pack(side="left", padx=10)
-    sep()
-    lab(bar, 11, bg=PANEL, text="목표").pack(side="left")
-    target_v = tk.IntVar(value=model.settings["target"])
-    tk.Spinbox(bar, from_=1, to=999, width=5, textvariable=target_v, font=(F, z(12)),
-               command=lambda: on_target()).pack(side="left", padx=4)
-    tk.Button(bar, text="랜덤", font=(F, z(10)), command=lambda: (target_v.set(model.new_target()), redraw())).pack(side="left")
-    auto_v = tk.BooleanVar(value=model.settings["auto_random"])
-    tk.Checkbutton(bar, text="칠 때마다 새 목표", variable=auto_v, bg=PANEL, fg=FG, selectcolor=BG,
-                   activebackground=PANEL, font=(F, z(10)), command=lambda: model.set_setting("auto_random", auto_v.get())).pack(side="left", padx=4)
-    sep()
-    lab(bar, 11, bg=PANEL, text="N =").pack(side="left")
-    n_v = tk.IntVar(value=model.settings["same_n"])
-    tk.Spinbox(bar, from_=2, to=5, width=3, textvariable=n_v, font=(F, z(12)),
-               command=lambda: on_n()).pack(side="left", padx=4)
-    sep()
-    sound_v = tk.BooleanVar(value=model.settings["sound"])
-    tk.Checkbutton(bar, text="효과음", variable=sound_v, bg=PANEL, fg=FG, selectcolor=BG, activebackground=PANEL,
-                   font=(F, z(10)), command=lambda: model.set_setting("sound", sound_v.get())).pack(side="left")
-    today_v = tk.BooleanVar(value=model.settings["today_only"])
-    tk.Checkbutton(bar, text="오늘 기록만", variable=today_v, bg=PANEL, fg=FG, selectcolor=BG, activebackground=PANEL,
-                   font=(F, z(10)), command=lambda: (model.set_setting("today_only", today_v.get()), redraw())).pack(side="left")
+        b = L(pills_f, 12, True, text=text, padx=z(16), pady=z(6), cursor="hand2")
+        b.pack(side="left", padx=z(3))
+        b.bind("<Button-1>", lambda e, k=key: set_mode(k))
+        pills[key] = b
+    conn_l = L(head, 10, fg=SUB)
+    conn_l.pack(side="right")
+    dot = tk.Canvas(head, width=z(12), height=z(12), bg=BG, highlightthickness=0)
+    dot.pack(side="right", padx=z(6))
 
-    toast_l = lab(root, 15, True, fg=BG, bg=BG)
-    toast_l.pack(fill="x")
+    body = tk.Frame(root, bg=BG)
+    body.pack(fill="both", expand=True, padx=z(32), pady=z(12))
+    board = tk.Frame(body, bg=CARD, width=int(root.winfo_screenwidth() * 0.3))
+    board.pack(side="right", fill="y")
+    board.pack_propagate(False)
+    stage = tk.Frame(body, bg=BG)
+    stage.pack(side="left", fill="both", expand=True, padx=(0, z(32)))
 
-    left = tk.Frame(root, bg=BG)
-    left.pack(side="left", fill="both", expand=True, padx=20, pady=6)
-    right = tk.Frame(root, bg=BG)
-    right.pack(side="right", fill="both", padx=(0, 16), pady=6)
+    foot = L(root, 10, fg=SUB, anchor="w",
+             text="Space 다음 사람   ·   1~4 게임 바꾸기   ·   M 효과음 켜기/끄기   ·   Ctrl+R 기록 초기화")
+    foot.pack(fill="x", padx=z(32), pady=(0, z(12)))
 
-    top = tk.Frame(left, bg=BG)
-    top.pack(fill="x")
-    conn_l = lab(top, 10, fg=SUB, anchor="w")
-    conn_l.pack(side="left")
-    king_l = lab(top, 11, fg=ACC, anchor="e")
-    king_l.pack(side="right")
-    state_l = lab(left, 18, True, anchor="w")
-    state_l.pack(fill="x", pady=(2, 0))
+    # ---------------- 혼자 도전 화면
+    solo = tk.Frame(stage, bg=BG)
+    L(solo, 11, fg=SUB, text="지금 도전자").pack(anchor="w")
+    nrow = tk.Frame(solo, bg=BG)
+    nrow.pack(fill="x")
+    name_l = L(nrow, 28, True, cursor="hand2")
+    name_l.pack(side="left")
+    name_l.bind("<Button-1>", lambda e: edit_name("solo"))
+    Btn(nrow, "다음 사람", lambda: next_person(), primary=True).pack(side="left", padx=(z(24), z(6)))
+    Btn(nrow, "이름 쓰기", lambda: edit_name("solo")).pack(side="left")
+    opt = tk.Frame(solo, bg=BG)              # 게임마다 바뀌는 설정 줄
+    opt.pack(fill="x", pady=(z(14), 0))
 
-    score_l = lab(left, 72, True, fg=ACC)
-    score_l.pack()
-    grade_l = lab(left, 22, True)
+    tk.Frame(solo, bg=BG).pack(fill="both", expand=True)       # 위아래 여백을 똑같이 → 가운데 정렬
+    big = L(solo, 130, True, fg=LINE, text="0")
+    big.pack(pady=(z(4), 0))
+    grade_l = L(solo, 22, True, text=" ")
     grade_l.pack()
-    comment_l = lab(left, 14, fg="#c8c8c8")
-    comment_l.pack()
-    game_l = lab(left, 15, True, fg=GOOD, wraplength=640)
-    game_l.pack(pady=(8, 4))
+    gauge = tk.Canvas(solo, height=z(34), bg=BG, highlightthickness=0)
+    gauge.pack(fill="x", pady=(z(18), z(10)))
+    msg_l = L(solo, 15, fg=SUB, text=" ")
+    msg_l.pack()
+    tk.Frame(solo, bg=BG).pack(fill="both", expand=True)
 
-    graph = tk.Canvas(left, height=int(110 * K), bg=PANEL, highlightthickness=0)
-    graph.pack(fill="x", pady=4)
+    # ---------------- 2인 대전 화면
+    vs = tk.Frame(stage, bg=BG)
+    L(vs, 11, fg=SUB, text="2인 대전 · 번갈아 3번씩, 합계가 큰 사람이 이김").pack(anchor="w")
+    vsrow = tk.Frame(vs, bg=BG)
+    tk.Frame(vs, bg=BG).pack(fill="both", expand=True)
+    vsrow.pack(fill="x", pady=z(16))
+    pc = []
+    for i in range(2):
+        if i == 1:
+            L(vsrow, 30, True, fg=SUB, text="VS").pack(side="left", padx=z(20))
+        c = tk.Frame(vsrow, bg=CARD, padx=z(20), pady=z(18))
+        c.pack(side="left", fill="x", expand=True)
+        nm = L(c, 20, True, cursor="hand2")
+        nm.pack(anchor="w")
+        nm.bind("<Button-1>", lambda e, k="p%d" % (i + 1): edit_name(k))
+        rr = tk.Frame(c, bg=CARD)
+        rr.pack(fill="x", pady=z(10))
+        rounds = []
+        for r in range(3):
+            f = tk.Frame(rr, bg=CARD)
+            f.pack(side="left", expand=True)
+            L(f, 10, fg=SUB, text="%d회" % (r + 1)).pack()
+            v = L(f, 22, True, text="-")
+            v.pack()
+            rounds.append(v)
+        tot = L(c, 64, True, fg=ACC, text="0")
+        tot.pack(pady=(z(10), 0))
+        pc.append({"card": c, "name": nm, "rounds": rounds, "tot": tot})
+    vs_msg = L(vs, 24, True, fg=ACC, text=" ")
+    vs_msg.pack(pady=z(6))
+    tk.Frame(vs, bg=BG).pack(fill="both", expand=True)
 
-    names = tk.Frame(left, bg=BG)
-    names.pack(fill="x", pady=6)
-    vars_ = {}
-    for i, (key, text) in enumerate((("solo", "도전자"), ("p1", "P1"), ("p2", "P2"))):
-        lab(names, 12, text=text).grid(row=0, column=2 * i, sticky="e", padx=(14 if i else 0, 4))
-        v = tk.StringVar()
-        tk.Entry(names, textvariable=v, width=12, font=(F, z(13))).grid(row=0, column=2 * i + 1)
-        vars_[key] = v
+    # ---------------- 오른쪽 랭킹
+    pad = dict(padx=z(22))
+    board_t = L(board, 17, True, anchor="w")
+    board_t.pack(fill="x", pady=(z(20), 0), **pad)
+    board_s = L(board, 10, fg=SUB, anchor="w")
+    board_s.pack(fill="x", **pad)
+    rows_f = tk.Frame(board, bg=CARD)
+    rows_f.pack(fill="x", pady=(z(12), 0), **pad)
+    rows = []
+    for i in range(10):
+        f = tk.Frame(rows_f, bg=CARD)
+        f.pack(fill="x", pady=z(1))
+        rk = L(f, 13, True, width=3, anchor="w")
+        rk.pack(side="left")
+        nm = L(f, 13, anchor="w")
+        nm.pack(side="left", fill="x", expand=True)
+        v = L(f, 14, True, anchor="e")
+        v.pack(side="right")
+        rows.append((f, rk, nm, v))
+    king_l = L(board, 11, fg=ACC, anchor="w")
+    king_l.pack(side="bottom", fill="x", pady=(0, z(18)), **pad)
+    recent_f = tk.Frame(board, bg=CARD)
+    recent_f.pack(side="bottom", fill="x", pady=(0, z(8)), **pad)
+    L(board, 10, fg=SUB, anchor="w", text="방금 친 점수").pack(side="bottom", fill="x", **pad)
 
-    board = tk.Frame(left, bg=PANEL)
-    board.pack(fill="x", pady=6)
-    cells = {}
-    for c, h in enumerate(["", "1회", "2회", "3회", "합계"]):
-        lab(board, 11, fg=SUB, bg=PANEL, text=h).grid(row=0, column=c, padx=10, pady=2)
-    for r in range(2):
-        for c in range(5):
-            l = lab(board, 16, True, bg=PANEL, width=8)
-            l.grid(row=r + 1, column=c, padx=4, pady=2)
-            cells[(r, c)] = l
-    battle_l = lab(left, 18, True, fg=ACC)
-    battle_l.pack()
+    toast_l = L(root, 15, True, fg=BG, bg=ACC, padx=z(24), pady=z(8))
 
-    # ---- 오른쪽: 랭킹 탭
-    nb = ttk.Notebook(right)
-    nb.pack(fill="both", expand=True)
+    # ---------------- 동작
+    def set_name(k, nm):
+        nm = nm.strip()[:12] or random_name(taken())
+        if k == "solo" and nm != model.names["solo"] and model.run:
+            model.reset_run()
+        model.names[k] = nm
+        b = model.battle
+        if k in ("p1", "p2") and b and not b["done"]:
+            b["names"][int(k[1]) - 1] = nm
+        redraw()
 
-    def table(title, cols):
-        t = ttk.Treeview(nb, columns=[c for c, _, _ in cols], show="headings", height=16)
-        for c, h, w in cols:
-            t.heading(c, text=h)
-            t.column(c, width=int(w * K), anchor="center")
-        nb.add(t, text=title)
-        return t
-    t_top = table("최고 점수", [("rk", "순위", 44), ("name", "이름", 120), ("v", "점수", 70), ("g", "등급", 120), ("n", "도전", 50)])
-    t_tgt = table("목표 맞추기", [("rk", "순위", 44), ("name", "이름", 120), ("v", "차이", 60), ("d", "점수 / 목표", 160)])
-    t_same = table("똑같이 N번", [("rk", "순위", 44), ("name", "이름", 120), ("v", "차이", 60), ("d", "점수들", 160)])
-    t_lad = table("점점 세게", [("rk", "순위", 44), ("name", "이름", 120), ("v", "단", 50), ("d", "기록", 200)])
-    t_win = table("대전 승리", [("rk", "순위", 44), ("name", "이름", 120), ("v", "승", 50), ("d", "최근 경기", 220)])
-    t_bdg = table("칭호", [("name", "이름", 120), ("n", "개수", 50), ("d", "칭호", 260)])
-    t_rec = table("최근 기록", [("t", "시각", 80), ("name", "이름", 110), ("v", "점수", 60), ("m", "게임", 100)])
-    info_l = lab(right, 10, fg=SUB, anchor="w")
-    info_l.pack(fill="x", pady=(6, 0))
+    def edit_name(k):
+        nm = simpledialog.askstring("이름", "이름을 적어 주세요 (비우면 랜덤)", initialvalue=model.names[k], parent=root)
+        if nm is not None:
+            set_name(k, nm)
+
+    def next_person():
+        if model.view == "battle":
+            for k in ("p1", "p2"):
+                model.names[k] = random_name(taken() | set(model.names.values()))
+            b = model.battle
+            if b and not b["done"]:
+                b["names"] = [model.names["p1"], model.names["p2"]]
+            redraw()
+        else:
+            set_name("solo", random_name(taken() | {model.names["solo"]}))
+            big.configure(text="0", fg=LINE)
+            grade_l.configure(text=" ")
+            model.last = None
+            draw_gauge(0)
+
+    def set_mode(k):
+        model.set_setting("mode", k)
+        model.view = "solo"
+        build_opt()
+        redraw()
+
+    def toggle_sound():
+        model.set_setting("sound", not model.settings["sound"])
+        toast("효과음 " + ("켬" if model.settings["sound"] else "끔"), LINE)
 
     def do_reset():
         if messagebox.askyesno("기록 초기화", "PC의 랭킹·게임·칭호 기록을 모두 지울까요?\n(파일은 .bak.csv 로 백업됩니다)"):
             model.reset_all()
             redraw()
-    tk.Button(right, text="기록 초기화", command=do_reset, font=(F, z(10))).pack(anchor="e", pady=4)
 
-    # ---- 동작
-    def on_mode():
-        model.set_setting("mode", mode_v.get())
-        tabs = {"free": 0, "target": 1, "same": 2, "ladder": 3}
-        nb.select(tabs.get(mode_v.get(), 0))
-        redraw()
+    def build_opt():
+        for w in opt.winfo_children():
+            w.destroy()
+        m = model.settings["mode"]
+        if m == "target":
+            L(opt, 13, fg=SUB, text="목표").pack(side="left")
+            tl = L(opt, 26, True, fg=FG, text=str(model.settings["target"]))
+            tl.pack(side="left", padx=(z(10), z(16)))
 
-    def on_target():
-        try:
-            model.set_setting("target", max(1, min(999, int(target_v.get()))))
-            model.game_msg = model.mode_intro()
-            redraw()
-        except (tk.TclError, ValueError):
-            pass
+            def bump(d):
+                model.set_setting("target", max(1, min(999, model.settings["target"] + d)))
+                model.game_msg = model.mode_intro()
+                tl.configure(text=str(model.settings["target"]))
+                redraw()
 
-    def on_n():
-        try:
-            model.set_setting("same_n", max(2, min(5, int(n_v.get()))))
-            redraw()
-        except (tk.TclError, ValueError):
-            pass
+            def rnd():
+                model.new_target()
+                tl.configure(text=str(model.settings["target"]))
+                redraw()
+            for t, d in (("-50", -50), ("-10", -10), ("+10", 10), ("+50", 50)):
+                Btn(opt, t, lambda d=d: bump(d), size=10).pack(side="left", padx=z(2))
+            Btn(opt, "랜덤", rnd, size=10, primary=True).pack(side="left", padx=(z(10), z(2)))
+            ab = L(opt, 10, True, cursor="hand2", padx=z(12), pady=z(5))
+            ab.pack(side="left", padx=z(10))
+
+            def paint_auto():
+                on = model.settings.get("auto_random")
+                ab.configure(text="칠 때마다 새 목표  " + ("ON" if on else "OFF"), bg=ACC if on else LINE, fg=BG if on else SUB)
+
+            def flip(e):
+                model.set_setting("auto_random", not model.settings.get("auto_random"))
+                paint_auto()
+            ab.bind("<Button-1>", flip)
+            paint_auto()
+            opt.target_l = tl
+        elif m == "same":
+            L(opt, 13, fg=SUB, text="몇 번?").pack(side="left", padx=(0, z(10)))
+            for n in range(2, 6):
+                on = n == int(model.settings["same_n"])
+                b = L(opt, 13, True, text=" %d " % n, bg=ACC if on else LINE, fg=BG if on else FG,
+                      padx=z(10), pady=z(3), cursor="hand2")
+                b.pack(side="left", padx=z(3))
+                b.bind("<Button-1>", lambda e, n=n: (model.set_setting("same_n", n), build_opt(), redraw()))
+        else:
+            L(opt, 13, fg=SUB, text="세게 칠수록 높은 점수" if m == "free" else "앞 점수보다 높게 계속, 몇 단까지 갈까?").pack(side="left")
+
+    def draw_gauge(score, grade=None):
+        gauge.update_idletasks()
+        w, h = gauge.winfo_width() or 600, int(gauge.cget("height"))
+        gauge.delete("all")
+        gauge.create_rectangle(0, h * 0.25, w, h * 0.75, fill=CARD, outline="")
+        if score > 0:
+            g = grade or min(5, score // 200 + 1)
+            gauge.create_rectangle(0, h * 0.25, w * min(score, 999) / 999, h * 0.75, fill=GC[g], outline="")
+        for i in range(1, 5):                       # 등급 경계
+            x = w * i * 200 / 999
+            gauge.create_line(x, h * 0.25, x, h * 0.75, fill=BG, width=2)
+        if model.settings["mode"] == "target" and model.view == "solo":
+            x = w * model.settings["target"] / 999
+            gauge.create_line(x, 0, x, h, fill=FG, width=3)
+
+    anim = {"id": None}
+
+    def count_up(target, grade, t0=None):
+        if anim["id"]:
+            root.after_cancel(anim["id"])
+        t0 = t0 or time.time()
+        k = min(1.0, (time.time() - t0) / 0.9)
+        v = int(target * (1 - (1 - k) ** 3))
+        big.configure(text=str(v), fg=GC.get(grade, ACC))
+        draw_gauge(v, grade)
+        if k < 1:
+            anim["id"] = root.after(25, lambda: count_up(target, grade, t0))
+        else:
+            anim["id"] = None
+
+    def countdown(txt):
+        if anim["id"]:
+            root.after_cancel(anim["id"])
+            anim["id"] = None
+        if model.view == "battle":
+            vs_msg.configure(text="%s  %s" % (model.turn_name(), txt), fg=ACC if txt == "딱!" else FG)
+            return
+        big.configure(text=txt, fg=ACC if txt == "딱!" else FG)
+        grade_l.configure(text=" ")
+        draw_gauge(0)
 
     toast_q = []
 
@@ -641,145 +786,175 @@ def run_gui(model, q, stop):
 
     def show_toast():
         if not toast_q:
-            toast_l.configure(text="", bg=BG)
+            toast_l.place_forget()
             return
         msg, color = toast_q[0]
-        toast_l.configure(text=msg, bg=color, fg=BG)
+        toast_l.configure(text=msg, bg=color, fg=BG if color != LINE else FG)
+        toast_l.place(relx=0.35, rely=0.86, anchor="center")
+        toast_l.lift()
 
         def nxt():
             toast_q.pop(0)
             show_toast()
-        root.after(2800, nxt)
+        root.after(2600, nxt)
 
-    anim = {"id": None}
-
-    def count_up(target, t0=None):
-        if anim["id"]:
-            root.after_cancel(anim["id"])
-        t0 = t0 or time.time()
-        k = min(1.0, (time.time() - t0) / 0.8)
-        score_l.configure(text=str(int(target * (1 - (1 - k) ** 3))))
-        if k < 1:
-            anim["id"] = root.after(30, lambda: count_up(target, t0))
-
-    def draw_graph():
-        graph.delete("all")
-        w = graph.winfo_width() or 600
-        h = int(graph.cget("height"))
-        name = (model.last or {}).get("name") or model.names["solo"] or "이름없음"
-        sc = model.scores_of(name)[-25:]
-        graph.create_text(w - 10, 6, text="%s 최근 %d번" % (name, len(sc)), anchor="ne", fill=SUB, font=(F, z(10)))
-        if model.settings["mode"] == "target":
-            y = h - 10 - model.settings["target"] / 999 * (h - 30)
-            graph.create_line(0, y, w, y, fill=GOOD, dash=(4, 3))
-            graph.create_text(w - 6, y - 8, text="목표 %d" % model.settings["target"], anchor="e", fill=GOOD, font=(F, z(9)))
-        if len(sc) < 1:
-            return
-        step = (w - 40) / max(len(sc) - 1, 1)
-        pts = [(20 + i * step, h - 10 - s / 999 * (h - 30)) for i, s in enumerate(sc)]
-        if len(pts) > 1:
-            graph.create_line(*[c for p in pts for c in p], fill=ACC, width=2)
-        for i, (x, y) in enumerate(pts):
-            r = 5 if i == len(pts) - 1 else 3
-            graph.create_oval(x - r, y - r, x + r, y + r, fill=ACC if i == len(pts) - 1 else FG, outline="")
-        mx = max(sc)
-        i = sc.index(mx)
-        graph.create_text(pts[i][0], pts[i][1] - 10, text=str(mx), fill=ACC, font=(F, z(9), "bold"))
-
-    def fill(t, rows):
-        t.delete(*t.get_children())
-        for r in rows:
-            t.insert("", "end", values=r)
+    def fill_board(title, sub, items):
+        """items: (이름, 값 글자, 설명)"""
+        board_t.configure(text=title)
+        board_s.configure(text=sub)
+        cur = {model.names["solo"]} if model.view == "solo" else {model.names["p1"], model.names["p2"]}
+        for i, (f, rk, nm, v) in enumerate(rows):
+            if i < len(items):
+                n, val, _ = items[i]
+                hi = n in cur
+                bg = LINE if hi else CARD
+                for wdg in (f, rk, nm, v):
+                    wdg.configure(bg=bg)
+                rk.configure(text=str(i + 1), fg=MEDAL.get(i + 1, SUB))
+                nm.configure(text=n, fg=FG)
+                v.configure(text=val, fg=ACC if i == 0 else FG)
+            else:
+                for wdg in (f, rk, nm, v):
+                    wdg.configure(bg=CARD)
+                rk.configure(text="")
+                nm.configure(text="아직 기록 없음" if i == 0 else "", fg=SUB)
+                v.configure(text="")
 
     def redraw():
-        state_l.configure(text=model.state)
+        m = model.settings["mode"]
+        for k, b in pills.items():
+            on = k == m and model.view == "solo"
+            b.configure(bg=ACC if on else BG, fg=BG if on else SUB)
+        if model.view == "battle":
+            solo.pack_forget()
+            vs.pack(fill="both", expand=True)
+        else:
+            vs.pack_forget()
+            solo.pack(fill="both", expand=True)
+        name_l.configure(text=model.names["solo"])
         r = model.last
-        if r:
-            grade_l.configure(text="Lv %s  %s" % (r["grade"], GRADE_MSG.get(int(r["grade"]), "")))
-            extra = []
-            if r.get("pb"):
-                extra.append("개인 최고!")
-            if r.get("newbest"):
-                extra.append("키트 신기록!")
-            comment_l.configure(text="%s · %s   %s%s" % (r["name"], r["comment"], " ★ ".join(extra),
-                                                       "  (각도 %s°)" % r["angle"]))
-        elif score_l.cget("text") == "":
-            score_l.configure(text="---")
-        game_l.configure(text="[%s] %s" % (MODE_NAME[model.settings["mode"]], model.game_msg or model.mode_intro()))
-        b = model.battle
-        for rr in range(2):
-            cells[(rr, 0)].configure(text=b["names"][rr] if b else ("P1", "P2")[rr],
-                                     fg=ACC if b and not b["done"] and b["turn"][0] == rr + 1 else FG)
-            for c in range(3):
-                v = b["rounds"][rr][c] if b else None
-                cells[(rr, c + 1)].configure(text="" if v is None else str(v))
-            cells[(rr, 4)].configure(text=str(b["tot"][rr]) if b else "", fg=ACC)
-        battle_l.configure(text=("🏆 %s 승리!" % b["names"][b["winner"] - 1] if b["winner"] else "무승부!")
-                           if b and b["done"] else "")
-        king = model.today_king()
-        king_l.configure(text="오늘의 딱밤왕: %s (%d점)" % king if king else "")
+        if r and model.view == "solo" and not anim["id"]:
+            g = int(r["grade"])
+            big.configure(text=str(r["score"]), fg=GC.get(g, ACC))
+            draw_gauge(int(r["score"]), g)
+        if r and model.view == "solo":
+            g = int(r["grade"])
+            tags = ("   개인 최고!" if r.get("pb") else "") + ("   키트 신기록!" if r.get("newbest") else "")
+            grade_l.configure(text="%s%s" % (GRADE_MSG.get(g, ""), tags), fg=GC.get(g, FG))
+        elif not r:
+            draw_gauge(0)
+        msg = model.game_msg or model.mode_intro()
+        if r and m == "free" and model.view == "solo":
+            msg = "%s   (각도 %s°)" % (r["comment"], r["angle"])
+        msg_l.configure(text=msg, fg=FG if r else SUB)
+        if hasattr(opt, "target_l") and m == "target":
+            try:
+                opt.target_l.configure(text=str(model.settings["target"]))
+            except tk.TclError:
+                pass
 
-        fill(t_top, [(i, n, s, "%d %s" % (g, GRADE_MSG.get(g, "")), c) for i, (n, s, g, c) in enumerate(model.top_scores(), 1)])
-        fill(t_tgt, [(i, n, v, d) for i, (n, v, d) in enumerate(model.game_board("target"), 1)])
-        sn = model.settings["same_n"]
-        nb.tab(t_same, text="똑같이 %d번" % sn)
-        fill(t_same, [(i, n, v, d) for i, (n, v, d) in enumerate(model.game_board("same", same_n=sn), 1)])
-        fill(t_lad, [(i, n, v, d) for i, (n, v, d) in enumerate(model.game_board("ladder", lower_better=False), 1)])
-        wins = {}
-        for g in model._today(model.games.rows):
-            if g["game"] == "battle_win":
-                c, _ = wins.get(g["name"], (0, ""))
-                wins[g["name"]] = (c + 1, g["detail"])
-        fill(t_win, [(i, n, c, d) for i, (n, (c, d)) in
-                     enumerate(sorted(wins.items(), key=lambda kv: -kv[1][0])[:10], 1)])
-        fill(t_bdg, [(n, len(b_), ", ".join(b_)) for n, b_ in model.badges_of()])
-        fill(t_rec, [(x["time"][11:16], x["name"], x["score"], MODE_NAME.get(x["game"], "대전" if x["game"] == "battle" else x["game"]))
-                     for x in model.recent()])
-        info_l.configure(text="키트 최고 기록: %s  ·  PC 기록 %d개  ·  칭호 %d종 중 %d종 등장%s" % (
-            "-" if model.kit_best is None else model.kit_best, len(model.recs.rows), len(BADGES),
-            len({x["badge"] for x in model.badges.rows}), "  ·  오늘 기록만 보는 중" if model.settings["today_only"] else ""))
-        draw_graph()
+        b = model.battle
+        for i, p in enumerate(pc):
+            nm = (b["names"][i] if b else model.names["p%d" % (i + 1)])
+            turn = b and not b["done"] and b["turn"][0] == i + 1
+            win = b and b["done"] and b["winner"] == i + 1
+            p["name"].configure(text=nm + ("  차례!" if turn else "") + ("  승리" if win else ""),
+                                fg=ACC if (turn or win) else FG)
+            for rd in range(3):
+                v = b["rounds"][i][rd] if b else None
+                p["rounds"][rd].configure(text="-" if v is None else str(v))
+            p["tot"].configure(text=str(b["tot"][i]) if b else "0")
+        if b and b["done"]:
+            vs_msg.configure(text=("%s 승리!" % b["names"][b["winner"] - 1]) if b["winner"] else "무승부!", fg=ACC)
+        elif b and not b["done"] and all(v is None for v in b["rounds"][0] + b["rounds"][1]):
+            vs_msg.configure(text="%s 차례 — 키트에서 SW1" % model.turn_name(), fg=FG)
+
+        if model.view == "battle":
+            wins = {}
+            for g in model.games.rows:
+                if g["game"] == "battle_win":
+                    wins[g["name"]] = wins.get(g["name"], 0) + 1
+            fill_board("대전 승리 랭킹", "많이 이긴 순", [(n, "%d승" % c, "") for n, c in
+                                                     sorted(wins.items(), key=lambda kv: -kv[1])[:10]])
+        elif m == "target":
+            fill_board("목표 맞추기 랭킹", "목표와 차이가 작은 순",
+                       [(n, "±%d" % v, d) for n, v, d in model.game_board("target")])
+        elif m == "same":
+            sn = model.settings["same_n"]
+            fill_board("똑같이 %d번 랭킹" % sn, "가장 센 것과 가장 약한 것의 차이가 작은 순",
+                       [(n, "±%d" % v, d) for n, v, d in model.game_board("same", same_n=sn)])
+        elif m == "ladder":
+            fill_board("점점 세게 랭킹", "몇 단까지 올라갔나",
+                       [(n, "%d단" % v, d) for n, v, d in model.game_board("ladder", lower_better=False)])
+        else:
+            fill_board("최고 점수 랭킹", "한 사람당 가장 높은 점수",
+                       [(n, str(s), "") for n, s, g, c in model.top_scores()])
+
+        for w in recent_f.winfo_children():
+            w.destroy()
+        for x in model.recent(8):
+            g = int(x["grade"] or 1)
+            L(recent_f, 11, True, text=x["score"], fg=BG, bg=GC.get(g, SUB), padx=z(6), pady=z(1)).pack(side="left", padx=z(2))
+        king = model.today_king()
+        king_l.configure(text="오늘의 딱밤왕  %s  %d점" % king if king else "오늘 첫 딱밤을 기다리는 중")
 
     def poll():
-        for k, v in vars_.items():
-            nm = v.get().strip()
-            if k == "solo" and nm != model.names["solo"] and model.run:
-                model.reset_run()          # 사람이 바뀌면 진행 중인 게임은 새로
-            model.names[k] = nm
         changed = False
         try:
             while True:
                 kind, val = q.get_nowait()
                 if kind == "conn":
+                    ok = "연결됨" in val or "데모" in val
                     conn_l.configure(text=val)
+                    dot.delete("all")
+                    dot.create_oval(1, 1, z(11), z(11), fill="#5cd68b" if ok else "#ff4d6d", outline="")
                     continue
                 for e, arg in model.handle(val):
                     if e == "redraw":
                         changed = True
                     elif e == "sound" and model.settings["sound"]:
                         play(arg)
+                    elif e == "cd":
+                        countdown(arg)
+                    elif e == "idle":
+                        if big.cget("text") in ("1", "2", "3", "딱!"):     # 안 치고 끝남
+                            big.configure(text="0", fg=LINE)
+                            msg_l.configure(text="시간 초과! 다시 SW1")
+                    elif e == "count" and model.view == "solo":
+                        count_up(arg, model.last["grade"] if model.last else None)
                     elif e == "count":
-                        count_up(arg)
+                        vs_msg.configure(text="%s  %d점" % (model.last["name"], arg), fg=GC.get(model.last["grade"], ACC))
                     elif e == "toast":
                         toast(arg, ACC)
                     elif e == "badge":
-                        toast("🏅 " + arg, GOOD)
+                        toast(arg, "#5cd68b")
                         if model.settings["sound"]:
                             root.after(900, lambda: play("badge"))
         except queue.Empty:
             pass
         if changed:
-            target_v.set(model.settings["target"])
             redraw()
-        root.after(50, poll)
+        root.after(40, poll)
 
     def on_close():
         stop.set()
         root.destroy()
+
+    def key(e):
+        if isinstance(root.focus_get(), tk.Entry):
+            return
+        if e.keysym == "space":
+            next_person()
+        elif e.char in "1234" and e.char:
+            set_mode(MODES[int(e.char) - 1][0])
+        elif e.char in ("m", "M", "ㅡ"):
+            toggle_sound()
+    root.bind("<Key>", key)
+    root.bind("<Control-r>", lambda e: do_reset())
     root.protocol("WM_DELETE_WINDOW", on_close)
-    nb.select({"free": 0, "target": 1, "same": 2, "ladder": 3}.get(model.settings["mode"], 0))
     model.game_msg = model.mode_intro()
-    root.after(100, redraw)
+    build_opt()
+    root.after(150, redraw)
     poll()
     root.mainloop()
 
