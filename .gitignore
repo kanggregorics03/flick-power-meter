@@ -14,3 +14,4 @@ data/sessions/
 __pycache__/
 # PC 랭킹 기록 (이름이 들어가므로 제외)
 data/ranking*.csv
+data/ranking*.json
