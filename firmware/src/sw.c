@@ -72,5 +72,6 @@ uint8_t sw_event(void)
 
 uint8_t sw_down(uint8_t n)
 {
-    return (n == 1 || n == 2) ? btn[n - 1].stable : 0;
+    /* 인터럽트가 바꾸는 값이라 volatile로 읽어야 함 (안 그러면 LTO가 대기 루프를 무한 루프로 만듦) */
+    return (n == 1 || n == 2) ? *(volatile uint8_t *)&btn[n - 1].stable : 0;
 }
