@@ -41,7 +41,7 @@ ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 REC_FIELDS = ["time", "name", "mode", "player", "round", "score", "grade", "angle", "peak_dps", "game", "target"]
 GAME_FIELDS = ["time", "name", "game", "n", "value", "detail"]
 
-GRADE_MSG = {1: "모기 물림", 2: "살짝 톡", 3: "제대로 딱!", 4: "아야! 아프다", 5: "이마에 혹 남"}
+GRADE_WORD = {1: "형편 없다!", 2: "아쉬운!", 3: "괜찮은!", 4: "멋있는!", 5: "놀라운!"}
 MODES = [("free", "자유 도전"), ("target", "목표 맞추기"), ("same", "똑같이 N번"), ("ladder", "점점 세게")]
 MODE_NAME = dict(MODES)
 
@@ -758,8 +758,7 @@ def run_gui(model, q, stop):
             draw_gauge(int(r["score"]), g)
         if r and model.view == "solo":
             g = int(r["grade"])
-            tags = "   (개인 최고)" if r.get("pb") else ""
-            grade_l.configure(text="%s%s" % (GRADE_MSG.get(g, ""), tags), fg=GC.get(g, FG))
+            grade_l.configure(text=GRADE_WORD.get(g, "") + ("   개인 최고" if r.get("pb") else ""), fg=GC.get(g, FG))
         elif not r:
             draw_gauge(0)
         msg = model.game_msg or model.mode_intro()
