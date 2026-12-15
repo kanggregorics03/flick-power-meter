@@ -4,19 +4,24 @@
 #include "tick.h"
 
 #define ZERO_SAMPLES 100
+#define SAT_RAW      32760
+#define HIT_RAW      ((int32_t)MEAS_HIT_DPS * 164 / 10)
+#define QUIET_RAW    ((int32_t)30 * 164 / 10)     /* 30°/s */
+#define QUIET_MS     300
 
 static int16_t off[3];
-static uint32_t next_sample;
-
-static uint16_t to_dps(int32_t raw)          /* raw / 16.4 (양수만) */
-{
-    return (uint16_t)(raw * 10 / 164);
-}
 
 uint8_t meas_init(void)
 {
     uint8_t who;
-    return mpu_init(&who);
+    uint16_t c0, c1;
+    if (!mpu_init(&who)) return 0;
+    /* FIFO 점검: 30ms 동안 약 180바이트 쌓여야 함 */
+    if (!mpu_fifo_reset() || !mpu_fifo_count(&c0)) return 0;
+    uint32_t t = millis();
+    while (millis() - t < 30);
+    if (!mpu_fifo_count(&c1)) return 0;
+    return c1 >= 60 && c1 > c0;
 }
 
 uint8_t meas_zero(uint16_t *noise_pp)
@@ -32,7 +37,7 @@ uint8_t meas_zero(uint16_t *noise_pp)
             if (i == 0 || g[a] < mn[a]) mn[a] = g[a];
             if (i == 0 || g[a] > mx[a]) mx[a] = g[a];
         }
-        while (millis() - t0 < MEAS_SAMPLE_MS);
+        while (millis() - t0 < 2);
     }
     for (uint8_t a = 0; a < 3; a++) {
         off[a] = sum[a] / ZERO_SAMPLES;
@@ -44,61 +49,87 @@ uint8_t meas_zero(uint16_t *noise_pp)
 
 void meas_start(meas_t *m)
 {
+    m->state = 0;
+    m->angle_udeg = 0;
     m->peak_dps = 0;
-    m->axis = 0;
-    m->sign = 1;
-    m->saturated = 0;
-    m->hit = 0;
-    m->quiet_since = 0;
+    m->sat_ms = 0;
+    m->hit_ms = 0;
+    m->off_peak = 0;
     m->errors = 0;
-    next_sample = millis();
+    m->overflow = 0;
+    m->quiet_ms = 0;
+    if (!mpu_fifo_reset()) m->errors++;
 }
 
-uint8_t meas_poll(meas_t *m, uint32_t now, uint16_t *cur_dps)
+void meas_rearm(meas_t *m)
 {
-    if ((int32_t)(now - next_sample) < 0) return 0;
-    next_sample = now + MEAS_SAMPLE_MS;
+    meas_start(m);
+    m->state = 3;
+}
 
-    int16_t g[3];
-    if (!mpu_read_gyro3(g)) {
-        m->errors++;
-        return 0;
+static uint16_t raw_to_dps(int32_t raw)
+{
+    if (raw <= 0) return 0;
+    return (uint16_t)(raw * 10 / 164);
+}
+
+static void process(meas_t *m, const int16_t g[3], uint16_t *cur_dps)
+{
+    int32_t h = ((int32_t)g[HINGE_AXIS] - off[HINGE_AXIS]) * HINGE_SIGN;
+    uint8_t sat = HINGE_SIGN > 0 ? g[HINGE_AXIS] >= SAT_RAW : g[HINGE_AXIS] <= -SAT_RAW;
+    if (cur_dps) *cur_dps = raw_to_dps(h);
+
+    if (m->state == 3) {                    /* 판이 멈출 때까지 기다림 */
+        m->quiet_ms = labs(h) < QUIET_RAW ? m->quiet_ms + 1 : 0;
+        if (m->quiet_ms >= QUIET_MS) m->state = 0;
+        return;
     }
+    if (m->state == 0 && h >= HIT_RAW) m->state = 1;
+    if (m->state != 1) return;
 
-    int32_t big = 0;
-    uint8_t ax = 0;
-    int8_t sg = 1;
+    if (h <= 0) {                           /* 최고점: 끝 */
+        m->state = 2;
+        return;
+    }
+    m->angle_udeg += h;                     /* 원시값 합 (나중에 0.1° 로 환산) */
+    m->hit_ms++;
+    uint16_t d = raw_to_dps(h);
+    if (d > m->peak_dps) m->peak_dps = d;
+    if (sat) m->sat_ms++;
     for (uint8_t a = 0; a < 3; a++) {
-        if (g[a] == MPU_RAW_MAX || g[a] == -MPU_RAW_MAX - 1) m->saturated = 1;
-        int32_t v = (int32_t)g[a] - off[a];
-        int32_t mag = labs(v);
-        if (mag > big) { big = mag; ax = a; sg = v < 0 ? -1 : 1; }
+        if (a == HINGE_AXIS) continue;
+        uint16_t o = raw_to_dps(labs((int32_t)g[a] - off[a]));
+        if (o > m->off_peak) m->off_peak = o;
     }
-    uint16_t d = to_dps(big);
-    if (cur_dps) *cur_dps = d;
-
-    if (d > m->peak_dps) {
-        m->peak_dps = d;
-        m->axis = ax;
-        m->sign = sg;
-    }
-    if (d >= MEAS_HIT_DPS) m->hit = 1;
-    if (m->hit) {
-        if (d < MEAS_NOISE_DPS) { if (!m->quiet_since) m->quiet_since = now; }
-        else m->quiet_since = 0;
-    }
-    return 1;
 }
 
-uint8_t meas_done_early(const meas_t *m, uint32_t now)
+void meas_poll(meas_t *m, uint16_t *cur_dps)
 {
-    return m->hit && m->quiet_since && now - m->quiet_since >= MEAS_QUIET_MS;
+    uint16_t cnt;
+    if (!mpu_fifo_count(&cnt)) { m->errors++; return; }
+    if (cnt >= MPU_FIFO_SIZE - 6) {         /* 넘침: 순서가 어긋났으니 비우고 다시 */
+        m->overflow = 1;
+        mpu_fifo_reset();
+        return;
+    }
+    uint8_t n = cnt / 6;
+    if (!n) return;
+    if (n > MPU_FIFO_BURST) n = MPU_FIFO_BURST;
+    int16_t g[MPU_FIFO_BURST][3];
+    if (!mpu_fifo_read(g, n)) { m->errors++; return; }
+    for (uint8_t i = 0; i < n; i++) process(m, g[i], cur_dps);
 }
 
-uint16_t meas_score(uint16_t peak_dps, uint16_t full_dps)
+uint16_t meas_angle10(const meas_t *m)
 {
-    if (peak_dps < MEAS_NOISE_DPS || full_dps == 0) return 0;
-    uint32_t s = ((uint32_t)peak_dps * 999 + full_dps / 2) / full_dps;
+    /* Σraw × 1ms / 16.4 LSB per °/s / 1000 ms → °,  ×10 → 0.1° */
+    return (uint16_t)(m->angle_udeg / 1640);
+}
+
+uint16_t meas_score(uint16_t angle10, uint16_t full_angle10)
+{
+    if (angle10 < MEAS_MIN_ANGLE10 || full_angle10 == 0) return 0;
+    uint32_t s = ((uint32_t)angle10 * 999 + full_angle10 / 2) / full_angle10;
     if (s == 0) s = 1;
     return s > 999 ? 999 : (uint16_t)s;
 }
