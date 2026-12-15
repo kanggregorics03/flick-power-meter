@@ -102,14 +102,14 @@ pres.addSection({ title: "결과와 시연" });
   ], { box: { x: 0.5, y: 3.9, w: 4.4, h: 1.25 } });
 
   // 오른쪽: PC 화면과 시연 순서
-  const aw = 3.9, ah = aw * 9 / 16;
+  const aw = 3.9, ah = aw * 874 / 1600;
   s.addImage({ path: IMG("ranking_app.png"), x: 5.3, y: 1.1, w: aw, h: ah, altText: "PC 랭킹 화면" });
-  caption(s, "PC 랭킹 화면 (Python)", 5.3, 1.1 + ah + 0.02, aw);
+  caption(s, "PC 화면 (Python): 점수, 등급, 랭킹", 5.3, 1.1 + ah + 0.02, aw);
   s.addText("시연 순서", { x: 5.3, y: 3.6, w: 4.2, h: 0.3, fontSize: 14, bold: true, color: BLACK, margin: 0, isTextBox: true });
   bullets(s, [
     "혼자 도전: SW1, 카운트다운 후 딱밤",
     "2인 대전: SW2, 3번씩 번갈아",
-    "PC 랭킹: 목표 점수 맞추기 등",
+    "PC: 랜덤 이름, 목표 점수 맞추기",
     "최고 기록: 전원을 꺼도 유지",
   ], { numbered: true, box: { x: 5.3, y: 3.95, w: 3.8, h: 1.25, paraSpaceAfter: 2 } });
 
@@ -118,7 +118,9 @@ pres.addSection({ title: "결과와 시연" });
     "자이로 측정 한계인 2000°/s에 최대 25ms 동안 붙어 있어서 세기를 구분할 수 없었습니다. " +
     "대신 판이 최고점까지 돈 각도는 세기 순서와 잘 맞아서, 이것을 점수로 바꿨습니다.\n" +
     "I2C 100kHz에서는 3축을 1ms 안에 읽을 수 없어서, MPU 내부 FIFO에 1kHz로 쌓아 두고 한꺼번에 읽었습니다.\n" +
-    "이제 시연하겠습니다. 혼자 도전, 2인 대전, PC 랭킹 화면, 최고 기록 유지 순서로 보여 드리겠습니다.");
+    "PC 화면은 Python으로 만들었고, 도전자에게 랜덤 이름을 붙여 점수와 등급(형편 없다!~놀라운!)을 보여 주고 " +
+    "게임 모드별 랭킹을 기록합니다.\n" +
+    "이제 시연하겠습니다. 혼자 도전, 2인 대전, PC 화면의 게임 모드, 최고 기록 유지 순서로 보여 드리겠습니다.");
 }
 
 (async () => {
