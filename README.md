@@ -8,6 +8,10 @@
 
 <img src="docs/device.jpg" alt="완성한 딱밤 측정기" width="360">
 
+사진을 바탕으로 만든 3D 모델 (배선과 브레드보드 생략):
+
+![3D 모델과 측정 원리](docs/model.png)
+
 ## 기능
 
 - 점수(0\~999)와 5단계 등급을 FND, LED 게이지, LCD에 표시
@@ -31,7 +35,7 @@
 | [tools](tools) | PC 프로그램: 랭킹 화면 `ranking.py`, 데이터 수집 `capture.py` |
 | [data](data) | 실측한 타격 데이터 |
 | [diagnostics](diagnostics) | 배선 진단용 프로그램 4개 |
-| [docs](docs) | 회로도, 실물 사진, 제안서, 부품 주문서 |
+| [docs](docs) | 회로도, 실물 사진, 3D 모델, 제안서, 부품 주문서 |
 | [presentation](presentation) | 발표 자료와 생성 스크립트 |
 
 ## 실행 방법
