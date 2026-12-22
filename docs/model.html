@@ -55,7 +55,7 @@ function build(tilt){
  const sh=new T.Shape(),W=25,H=45,r=8;sh.moveTo(-W+r,-H);sh.lineTo(W-r,-H);sh.quadraticCurveTo(W,-H,W,-H+r);sh.lineTo(W,H-r);sh.quadraticCurveTo(W,H,W-r,H);sh.lineTo(-W+r,H);sh.quadraticCurveTo(-W,H,-W,H-r);sh.lineTo(-W,-H+r);sh.quadraticCurveTo(-W,-H,-W+r,-H);
  add(new T.ExtrudeGeometry(sh,{depth:5,bevelEnabled:false,curveSegments:16}),BLK,6,68,1,P);
  box(3,36,6.2,TAPE,-19.6,94,2.6,P);
- box(21,16,1.6,M(0x2456a8),0,13,-4,P);
+ box(16,21,1.6,M(0x2456a8),6,55,-2.2,P);box(5,5,1.4,M(0x17181a),6,55,-3.6,P);
  return g}
 const ren=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});ren.setPixelRatio(1);ren.setSize(1600,900);ren.setClearColor(0xffffff);ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;ren.setScissorTest(true);w.prepend(ren.domElement);
 function scene(){const s=new T.Scene();s.add(new T.HemisphereLight(0xffffff,0xbfc4cc,2));const d=new T.DirectionalLight(0xffffff,2.2);d.position.set(-120,300,190);d.castShadow=true;Object.assign(d.shadow.camera,{left:-170,right:170,top:190,bottom:-170,far:700});d.shadow.mapSize.set(2048,2048);d.shadow.radius=5;d.shadow.bias=-.0006;d.shadow.normalBias=.4;s.add(d);
@@ -73,12 +73,13 @@ const p=(c,X,Y,W,H,a)=>{const v=new T.Vector3(...a).project(c);return[X+(v.x+1)/
 let o='<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs><path d="M985 40V860" stroke="#ccc"/>';
 const lab=(q,x,y,t,e='start')=>{o+=`<path d="M${q[0]} ${q[1]}L${x} ${y}" stroke="#333" stroke-width="1.6" fill="none"/><circle cx="${q[0]}" cy="${q[1]}" r="4.5" fill="#fff" stroke="#333" stroke-width="2"/>`;t.split('|').forEach((k,i)=>o+=`<text x="${x+(e=='start'?8:-8)}" y="${y+6+i*24}" text-anchor="${e}" font-size="${i?16:20}" font-weight="${i?400:700}" fill="${i?'#555':'#111'}">${k}</text>`)};
 window.L={p1,p2,lab};
-lab(p1(24,150,-52),745,170,'스펀지 패드|때리는 곳');lab(p1(-15,171.5,-65),215,120,'아크릴 판|50×100mm','end');lab(p1(33,70,-57),790,330,'MPU-6050|테이프 안쪽');lab(p1(30,57.5,-59),790,410,'스프링 경첩');
+lab(p1(24,150,-52),745,170,'스펀지 패드|때리는 곳');lab(p1(-15,171.5,-65),215,120,'아크릴 판|50×100mm','end');lab(p1(33,70,-57),790,330,'테이프|고정용');lab(p1(30,57.5,-59),790,410,'스프링 경첩');
 lab(p1(38,67,-23),790,490,'I2C 1602 LCD');lab(p1(40.5,62,45),790,570,'JKIT-128-1|ATmega128, FND, LED');lab(p1(-45,22,20),190,690,'엔클로저|90×115×55mm','end');
 const h=p2(0,57,-59),R=118*sc,ang=a=>[h[0]+R*Math.sin(a)*D,h[1]-R*Math.cos(a)];const D=Math.sign(p2(0,57,-159)[0]-h[0]);
 const a0=ang(.03),a1=ang(TH-.03);o+=`<path d="M${a0}A${R} ${R} 0 0 ${D>0?1:0} ${a1}" fill="none" stroke="#1f5fbf" stroke-width="4" marker-end="url(#a)"/>`;
 const m=[h[0]+(R+30)*Math.sin(TH/2)*D,h[1]-(R+30)*Math.cos(TH/2)];o+=`<text x="${m[0]}" y="${m[1]}" text-anchor="middle" font-size="25" font-weight="700" fill="#1f5fbf">각도 θ</text>`;
 const f=p2(0,128,-53);o+=`<path d="M${f[0]-D*120} ${f[1]}H${f[0]-D*6}" stroke="#d02020" stroke-width="6" marker-end="url(#a)"/><text x="${f[0]-D*70}" y="${f[1]-18}" text-anchor="middle" font-size="22" font-weight="700" fill="#d02020">딱밤</text>`;
+lab(p2(6,112,-62.3),h[0]+D*48,h[1]-190,'MPU-6050|판 뒷면',D>0?'start':'end');lab(p2(6,172,-59.2),h[0]-D*70,h[1]-325,'아크릴 판',D>0?'end':'start');lab(p2(6,165,-55.5),h[0]-D*85,h[1]-262,'스펀지 패드',D>0?'end':'start');
 lab(h,h[0]+D*70,h[1]+75,'스프링 경첩|회전축',D>0?'start':'end');
 o+=`<text x="1295" y="790" text-anchor="middle" font-size="20" fill="#111">맞은 판은 뒤로 젖혀졌다가 스프링의 힘으로 돌아온다.</text><text x="1295" y="820" text-anchor="middle" font-size="20" fill="#111">각속도를 더해 구한 θ가 점수가 된다.</text>`;
 s.innerHTML=o;
