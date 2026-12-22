@@ -17,7 +17,7 @@
 | `net_probe/` | 프로브 선(PF1~PF3)이 어느 회로에 붙었는지 판정 |
 | `level_test/` | PF1~PF3 전압을 ADC로 측정 |
 | `tools/` | PC 프로그램: `ranking.py` 랭킹 화면, `capture.py` 자이로 데이터 수집 |
-| `docs/` | 보고서용 회로도 |
+| `docs/` | 보고서용 회로도, 실물 사진 |
 | `data/` | 수집한 타격 데이터 (`hits/`, `hits_summary.csv`) |
 
 ## 사용법
@@ -64,8 +64,9 @@ pio device monitor
 
 | 연결 | 키트 |
 |---|---|
-| I2C SCL / SDA | 포트 D 헤더 0번(PD0) / 1번(PD1) |
-| 5V / GND / 3.3V | J8 9번 / 10번 / 7번 |
+| I2C SCL / SDA | 위쪽 LCD 헤더 포트 D 0번(PD0) / 1번(PD1) |
+| 5V / GND | 위쪽 LCD 헤더 오른쪽 끝 |
+| 3.3V | J8 7번 |
 | 레벨 변환기 HV쪽 | 키트 SCL·SDA, LCD SCL·SDA, HV=5V |
 | 레벨 변환기 LV쪽 | MPU SCL·SDA, LV=3.3V |
 | MPU VCC | 5V (모듈 레귤레이터 사용) |
