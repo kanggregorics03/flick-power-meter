@@ -17,3 +17,6 @@ data/ranking*.csv
 data/ranking*.json
 node_modules/
 presentation/package-lock.json
+
+# 로컬 보관용 (제안서 이전 버전, 부품 사진 원본)
+_local/

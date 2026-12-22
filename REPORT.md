@@ -243,7 +243,7 @@ FND, LED, 스위치, 부저, EEPROM은 JKIT-128-1에 있는 것을 썼다.
 | [ranking.py](tools/ranking.py) | 랭킹과 게임 화면 |
 | [capture.py](tools/capture.py) | 자이로 데이터 수신, 타격별 분리와 분석 |
 
-배선 진단용 프로그램은 `i2c_test`, `mpu_diag`, `net_probe`, `level_test` 폴더에 있다.
+배선 진단용 프로그램 4개는 [diagnostics](diagnostics) 폴더에 있다.
 
 ### 핵심 코드
 
