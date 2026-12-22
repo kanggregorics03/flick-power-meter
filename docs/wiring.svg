@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" font-family="'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif" font-size="15" fill="#111">
+<rect width="1000" height="560" fill="#fff"/>
+<g fill="none" stroke="#555" stroke-width="2">
+<rect x="40" y="110" width="180" height="210" rx="6" fill="#e8f0fc"/>
+<rect x="330" y="110" width="180" height="210" rx="6" fill="#fdf0e2"/>
+<rect x="330" y="390" width="180" height="130" rx="6" fill="#eaf6ea"/>
+<rect x="720" y="40" width="250" height="480" rx="6" fill="#f6f6f6"/>
+</g>
+<g stroke-width="2.5" fill="none">
+<path stroke="#1f5fbf" d="M220 180H330M510 180H720M510 440H590V180"/>
+<path stroke="#b3541e" d="M220 220H330M510 220H720M510 480H630V220"/>
+</g>
+<circle cx="590" cy="180" r="5" fill="#1f5fbf"/><circle cx="630" cy="220" r="5" fill="#b3541e"/>
+<g font-weight="700" font-size="17" text-anchor="middle">
+<text x="130" y="136">MPU-6050</text><text x="420" y="136">레벨 변환 NS-LS2</text>
+<text x="420" y="416">I2C 1602 LCD</text><text x="845" y="68">JKIT-128-1 (ATmega128)</text></g>
+<g font-size="13" fill="#555" text-anchor="middle">
+<text x="130" y="155">타깃 판 뒷면, 0x68</text><text x="420" y="155">3.3V ↔ 5V</text><text x="455" y="509">주소 0x27</text>
+<text x="275" y="100">3.3V 쪽 I2C</text><text x="615" y="150">5V 쪽 I2C (100kHz)</text></g>
+<g text-anchor="end"><text x="212" y="185">SCL</text><text x="212" y="225">SDA</text>
+<text x="502" y="185">SCL (HV)</text><text x="502" y="225">SDA (HV)</text><text x="502" y="445">SCL</text><text x="502" y="485">SDA</text></g>
+<g><text x="338" y="185">SCL (LV)</text><text x="338" y="225">SDA (LV)</text>
+<text x="52" y="265">VCC ← 5V</text><text x="52" y="297">GND ← GND</text>
+<text x="338" y="259">LV ← 3.3V</text><text x="338" y="283">HV ← 5V</text><text x="338" y="307">GND ← GND</text>
+<text x="338" y="445">VCC ← 5V</text><text x="338" y="478">GND ← GND</text>
+<text x="730" y="185">PD0 (SCL)</text><text x="730" y="225">PD1 (SDA)</text>
+<text x="730" y="100">J8 헤더: 9번 5V, 10번 GND,</text><text x="730" y="122">7번 3.3V</text></g>
+<path d="M730 250H960" stroke="#bbb"/>
+<g font-size="14"><text x="730" y="280" font-weight="700">키트 내장 부품</text>
+<text x="730" y="310">FND: PC0~PC7, PG0~PG3</text><text x="730" y="338">LED: PA0~PA7</text>
+<text x="730" y="366">SW1, SW2: PE4, PE5</text><text x="730" y="394">부저: PB4 (OC0)</text>
+<text x="730" y="422">온도센서 ATS75: 0x4C</text><text x="730" y="440" font-size="12" fill="#555">(같은 I2C 버스, 사용하지 않음)</text>
+<text x="730" y="472">PC: UART0, USB</text><text x="730" y="490" font-size="12" fill="#555">(38400bps)</text></g>
+</svg>

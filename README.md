@@ -2,6 +2,8 @@
 
 마이크로프로세서설계및실습 텀프로젝트. 경첩에 매단 타깃 판을 딱밤으로 때리면 MPU-6050 자이로(1kHz)로 판이 젖혀진 각도를 재서 0~999점으로 보여 준다.
 
+**[최종 보고서 보기](REPORT.md)**
+
 - 보드: JKIT-128-1 (ATmega128 16MHz), PlatformIO + avr-gcc
 - 센서/표시: MPU-6050(GY-521, 레벨 변환 NS-LS2 경유), I2C 1602 LCD, 키트 FND·LED·부저·스위치
 
@@ -15,6 +17,7 @@
 | `net_probe/` | 프로브 선(PF1~PF3)이 어느 회로에 붙었는지 판정 |
 | `level_test/` | PF1~PF3 전압을 ADC로 측정 |
 | `tools/` | PC 프로그램: `ranking.py` 랭킹 화면, `capture.py` 자이로 데이터 수집 |
+| `docs/` | 보고서용 회로도 |
 | `data/` | 수집한 타격 데이터 (`hits/`, `hits_summary.csv`) |
 
 ## 사용법
@@ -41,8 +44,7 @@ PC 랭킹·게임 화면: `python tools/ranking.py` (COM5, 38400bps, `--demo`로
 | 점점 세게 | 앞 점수보다 높게 계속, 몇 단까지 가는지 |
 | 2인 대전 | 키트에서 SW2, VS 화면에 회차별 점수와 합계 |
 
-그 밖에 칭호 10종(만점왕, 명사수, 기계 손가락, 역전승 …), 개인 최고 갱신 알림, 오늘의 딱밤왕,
-방금 친 점수, PC 효과음. 단축키 1~4 게임, M 효과음, Ctrl+R 기록 초기화. 기록은 `data/ranking*.csv`.
+PC 효과음이 나온다 (키트 부저는 `BUZZER_ENABLE 0`이라 무음). 단축키 Space 다음 사람, 1~4 게임, M 효과음, Ctrl+R 기록 초기화. 기록은 `data/ranking*.csv`.
 
 점수 = min(999, 판이 젖혀진 각도 × 999 / 만점 각도(기본 100°)). 근거는 `firmware/src/measure.h`.
 
